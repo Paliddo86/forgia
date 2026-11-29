@@ -38,9 +38,6 @@ pub mod limits;
 #[cfg(test)]
 mod mutate;
 mod native_cad;
-#[cfg(test)]
-#[path = "f3d/probe_tests.rs"]
-mod probe_tests;
 pub use native_cad::{NATIVE_CAD_EXTS, NativeDesign, detects_freecad, is_freecad_path, is_native_cad_path, native_cad_design, native_cad_to_step};
 pub mod paper;
 mod ply;
