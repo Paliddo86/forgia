@@ -16,6 +16,7 @@ mod design_metadata;
 mod dxf;
 mod dxf_out;
 mod excellon;
+mod f3d;
 pub mod formats;
 mod gerber;
 mod gerber_area;
@@ -37,6 +38,9 @@ pub mod limits;
 #[cfg(test)]
 mod mutate;
 mod native_cad;
+#[cfg(test)]
+#[path = "f3d/probe_tests.rs"]
+mod probe_tests;
 pub use native_cad::{NATIVE_CAD_EXTS, NativeDesign, detects_freecad, is_freecad_path, is_native_cad_path, native_cad_design, native_cad_to_step};
 pub mod paper;
 mod ply;
@@ -153,12 +157,13 @@ pub type Result<T> = std::result::Result<T, IoError>;
 pub const MAX_STEP_BYTES: usize = 512 << 20;
 
 /// Is this a CAD file read as an Import base feature: STEP (`.step` / `.stp`), IGES
-/// (`.igs` / `.iges`) or a format read through cadmpeg ([`is_native_cad_path`]), any case?
+/// (`.igs` / `.iges`), a Fusion 360 archive (`.f3d` / `.f3z`) or a format read through cadmpeg
+/// ([`is_native_cad_path`]), any case?
 pub fn is_step_path(path: &str) -> bool {
     std::path::Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| ["step", "stp", "igs", "iges"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+        .is_some_and(|e| ["step", "stp", "igs", "iges", "f3d", "f3z"].iter().any(|x| e.eq_ignore_ascii_case(x)))
         || is_native_cad_path(path)
 }
 
@@ -332,10 +337,12 @@ pub fn step_import_feature(bytes: &[u8], file: &str) -> Result<StepFeature> {
 pub fn step_import_feature_named(bytes: &[u8], file: &str, names: StepNames) -> Result<StepFeature> {
     let _span = solidcraft_profile::span("import", "step_import_feature_named");
     limits::check(limits::Kind::Step, bytes.len() as u64).map_err(IoError::Invalid)?;
-    // STEP is 7-bit text with escapes; tolerate stray 8-bit bytes. IGES and the cadmpeg formats
-    // are restated as STEP (the feature keeps that STEP text).
+    // STEP is 7-bit text with escapes; tolerate stray 8-bit bytes. IGES, the cadmpeg formats and
+    // the Fusion 360 archive are restated as STEP (the feature keeps that STEP text).
     let (text, iges_warnings) = if is_native_cad_path(file) {
         native_cad_to_step(bytes, file).map_err(IoError::Invalid)?
+    } else if f3d::is_f3d_path(file) {
+        f3d::f3d_to_step(bytes, file).map_err(IoError::Invalid)?
     } else {
         let text = step_text(bytes);
         if is_iges_path(file) { solidcraft_kernel::iges_to_step(&text).map_err(IoError::Invalid)? } else { (text, Vec::new()) }

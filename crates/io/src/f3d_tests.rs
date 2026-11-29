@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: MIT
+//! `.f3d` and `.f3z` files read into bodies and restated as STEP, end to end: an archive built
+//! in memory from the ASM fixtures ([`super::asm::testdata`]) goes through [`super::f3d_bodies`],
+//! [`super::f3d_to_step`] and the STEP door, and the bodies are measured.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use solidcraft_kernel::{measure, step_import_shared, step_orientation_errors};
+
+use super::asm::testdata::{
+    UNITS, blend_without_stored_blob, cone_blob, cube_blob, cylinder_blob, revolution_blob, sphere_blob, torus_blob, truncated,
+};
+use super::{f3d_bodies, f3d_to_step, is_f3d_path};
+use crate::StepNames;
+use crate::safe_zip;
+
+/// The asset folder of a real `.f3d`: every body blob sits under one, in its `Breps.BlobParts`.
+const ASSET: &str = "FusionAssetName[Active]";
+
+fn rel(a: f64, b: f64) -> f64 {
+    (a - b).abs() / b.abs().max(1e-9)
+}
+
+/// An `.f3d` archive holding one body blob: `BREP.<guid>.smb` under the asset's
+/// `Breps.BlobParts`, the entry shape a real file uses (`container.rs:166-172`).
+fn f3d_with_blob(guid: &str, blob: &[u8]) -> Vec<u8> {
+    let entry = format!("{ASSET}/Breps.BlobParts/BREP.{guid}.smb");
+    safe_zip::write(&[(entry.as_str(), blob)]).expect("deflating one body blob")
+}
+
+/// The STEP text of a single-blob `.f3d`, with what the import left out.
+fn step_of(name: &str, blob: &[u8]) -> (String, Vec<String>) {
+    f3d_to_step(&f3d_with_blob(name, blob), &format!("{name}.f3d")).expect("the fixture reads")
+}
+
+/// How many faces the STEP text holds.
+fn faces_written(text: &str) -> usize {
+    text.matches("=ADVANCED_FACE(").count()
+}
+
+#[test]
+fn is_f3d_path_reads_f3d_and_f3z_in_any_case() {
+    for name in ["a.f3d", "a.f3z", "a.F3D", "a.F3Z", "/tmp/Part.F3d", "no-extension-name.f3d"] {
+        assert!(is_f3d_path(name), "{name}");
+    }
+    for name in ["a.step", "a.stp", "a.smb", "a.f3dx", "f3d", "a.f3d.bak", ""] {
+        assert!(!is_f3d_path(name), "{name}");
+    }
+}
+
+#[test]
+fn a_cube_blob_is_one_closed_body_of_six_faces() {
+    let zip = f3d_with_blob("cube", &cube_blob(UNITS));
+    let read = f3d_bodies(&zip, "cube.f3d").expect("the cube reads");
+    assert!(read.warnings.is_empty(), "{:?}", read.warnings);
+    let [body] = &read.bodies[..] else { panic!("one body, got {}", read.bodies.len()) };
+    assert_eq!(body.body.face_count(), 6);
+    assert_eq!(body.body.edges.len(), 12);
+    assert_eq!(body.body.vertices.len(), 8);
+    assert_eq!(body.name, "Body 1", "the file names no body, so the converter numbers it");
+    assert!(body.warnings.is_empty(), "{:?}", body.warnings);
+    assert_eq!(read.named().len(), 1);
+}
+
+#[test]
+fn a_cube_blob_becomes_a_hundred_millimetre_cube() {
+    // The fixture is a 10-unit box and the import's scale is 10 mm per unit (the header's `units`
+    // does not move it, `probe_tests.rs` probe (c)): 100 mm on a side, 1e6 mm³.
+    let (text, warnings) = step_of("cube", &cube_blob(UNITS));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(faces_written(&text), 6);
+    let imported = step_import_shared(&text).expect("the written STEP reads");
+    assert_eq!(imported.bodies.len(), 1, "{:?}", imported.warnings);
+    assert!(imported.bodies[0].closed, "{:?}", imported.warnings);
+    let measured = measure(&imported.bodies[0].body).expect("the cube measures");
+    assert!(rel(measured.volume, 1.0e6) < 1e-9, "volume {} mm³", measured.volume);
+    assert!(rel(measured.area, 6.0e4) < 1e-9, "area {} mm²", measured.area);
+}
+
+#[test]
+fn the_step_door_reads_a_f3d_file_through_its_name() {
+    // The same bytes the file dialog hands over: `step_import_feature_named` sees the `.f3d`
+    // extension, converts the archive to STEP text and reads that like any STEP file.
+    let zip = f3d_with_blob("cube", &cube_blob(UNITS));
+    let feature = crate::step_import_feature_named(&zip, "cube.f3d", StepNames::default()).expect("the door reads the cube");
+    assert_eq!(feature.import.bodies.len(), 1, "{:?}", feature.warnings);
+    assert!(!feature.name.trim().is_empty());
+    let [body_name] = &feature.body_names[..] else { panic!("one body name, got {:?}", feature.body_names) };
+    assert!(!body_name.trim().is_empty());
+    let measured = measure(&feature.import.bodies[0].body).expect("the cube measures");
+    assert!(rel(measured.volume, 1.0e6) < 1e-9, "volume {} mm³", measured.volume);
+}
+
+#[test]
+fn the_analytic_fixtures_keep_their_exact_surface() {
+    // Each fixture is a body whose every face is on an exact surface, so the STEP text holds that
+    // surface's own entity and no face is left out. The cone still reports its apex edge, where
+    // the curve degenerates to a point, and that is not a loss.
+    let fixtures: [(&str, Vec<u8>, &str); 5] = [
+        ("cylinder", cylinder_blob(UNITS), "CYLINDRICAL_SURFACE("),
+        ("cone", cone_blob(UNITS), "CONICAL_SURFACE("),
+        ("torus", torus_blob(UNITS), "TOROIDAL_SURFACE("),
+        ("sphere", sphere_blob(UNITS), "SPHERICAL_SURFACE("),
+        ("revolution", revolution_blob(UNITS), "SURFACE_OF_REVOLUTION("),
+    ];
+    for (name, blob, entity) in fixtures {
+        let (text, warnings) = step_of(name, &blob);
+        // A cone's apex edge and a closed body's seam edge are reported and are not losses; a
+        // face left out would be, and no fixture may lose one.
+        assert!(!warnings.iter().any(|w| w.contains("face")), "{name}: a face was left out: {warnings:?}");
+        assert!(text.contains(entity), "{name}: no {entity}\n{text}");
+        assert!(text.contains("ADVANCED_FACE("), "{name}: no face written\n{text}");
+        assert!(text.contains("MANIFOLD_SOLID_BREP("), "{name}: no solid written\n{text}");
+    }
+}
+
+#[test]
+fn every_analytic_fixture_imports_as_its_analytic_volume() {
+    // The six fixtures are bodies whose volume a textbook formula gives exactly, restated as STEP
+    // and imported back through the door: the measured volume must be that formula, at the
+    // import's 10 mm per model unit. `revolution` is the one whose side face the model holds
+    // reversed, so a writer that turns a loop over, or flips a surface's normal, shows up here.
+    use std::f64::consts::PI;
+    let fixtures: [(&str, Vec<u8>, f64); 6] = [
+        ("cube", cube_blob(UNITS), 1.0e6),
+        ("cylinder", cylinder_blob(UNITS), 2000.0 * PI),
+        ("cone", cone_blob(UNITS), 2000.0 * PI / 3.0),
+        ("torus", torus_blob(UNITS), 3000.0 * PI * PI),
+        ("sphere", sphere_blob(UNITS), 2000.0 * PI / 3.0),
+        ("revolution", revolution_blob(UNITS), 2000.0 * PI),
+    ];
+    for (name, blob, volume) in fixtures {
+        let (text, warnings) = step_of(name, &blob);
+        assert!(!warnings.iter().any(|w| w.contains("face")), "{name}: a face was left out: {warnings:?}");
+        let turned = step_orientation_errors(&text).expect("the written text parses");
+        assert_eq!(turned, Vec::<String>::new(), "{name}: a face's loop disagrees with its same_sense");
+        let file = format!("{name}.step");
+        let feature = crate::step_import_feature_named(text.as_bytes(), &file, StepNames::default()).expect("the written STEP reads");
+        // The kernel reports the seam edge it adds to a face that winds around its surface, which
+        // a cylinder, cone and torus all need: the measured volume is what proves the shape.
+        let [body] = &feature.import.bodies[..] else { panic!("{name}: one body, got {}", feature.import.bodies.len()) };
+        let measured = measure(&body.body).expect("the body measures");
+        assert!(rel(measured.volume, volume) < 1e-6, "{name}: volume {} mm³, analytic {volume} mm³", measured.volume);
+    }
+}
+
+#[test]
+fn a_blend_without_its_stored_approximation_loses_its_face_and_says_so() {
+    // The same body as the cylinder fixture, its side face on a rolling-ball blend stored without
+    // an approximation: nothing exact can be written for that face, so it is left out and named.
+    let (cylinder, cylinder_warnings) = step_of("cylinder", &cylinder_blob(UNITS));
+    let (blend, warnings) = step_of("blend", &blend_without_stored_blob(UNITS));
+    assert!(cylinder_warnings.is_empty(), "{cylinder_warnings:?}");
+    assert_eq!(faces_written(&cylinder), 3, "the cylinder's two discs and its side");
+    assert_eq!(faces_written(&blend), 2, "the blend face is left out, not faked\n{blend}");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("blend"), "{warnings:?}");
+    assert!(warnings[0].contains("left out"), "{warnings:?}");
+}
+
+#[test]
+fn a_truncated_body_blob_is_an_error() {
+    let blob = cube_blob(UNITS);
+    // Cut into the header: nothing after it is ASM at all.
+    let headerless = truncated(&blob, blob.len() - 8);
+    assert!(f3d_bodies(&f3d_with_blob("short", &headerless), "short.f3d").is_err());
+    // Cut anywhere: an error or a body, never a panic.
+    for cut in [1, 16, 64, blob.len() / 2] {
+        let _ = f3d_bodies(&f3d_with_blob("cut", &truncated(&blob, cut)), "cut.f3d");
+    }
+}
+
+#[test]
+fn an_archive_entry_that_leaves_the_folder_is_an_error() {
+    let zip = safe_zip::write(&[("../evil", b"x")]).expect("deflating the escape");
+    let error = f3d_bodies(&zip, "evil.f3d").expect_err("an entry outside the folder is refused");
+    assert!(error.contains("evil"), "{error}");
+}
+
+#[test]
+fn bytes_that_are_not_an_archive_are_an_error() {
+    assert!(f3d_bodies(b"ISO-10303-21;\n", "not.f3d").is_err());
+    assert!(f3d_bodies(b"", "empty.f3d").is_err());
+    // A zip holding no body blob at all is refused with a readable reason, never an empty body.
+    let empty = safe_zip::write(&[("Properties.dat", &[2u8, 0, 0, 0, b'{', b'}'])]).expect("deflating");
+    let error = f3d_bodies(&empty, "nobody.f3d").expect_err("no body blob is not a body");
+    assert!(error.contains("no solid bodies"), "{error}");
+}

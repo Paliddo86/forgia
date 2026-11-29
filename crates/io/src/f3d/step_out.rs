@@ -1,0 +1,1329 @@
+// SPDX-License-Identifier: MIT
+//! The neutral B-rep of [`super::brep`] as ISO 10303-21 (STEP) text, for the reader in
+//! `crates/kernel/src/step_in`.
+//!
+//! Written from ISO 10303-21 (the exchange structure) and the public entity definitions of
+//! ISO 10303-42 (geometry and topology): no other implementation's code.
+//!
+//! Two rules decide every line below.
+//!
+//! - **Exact or absent.** A face is written on the exact STEP surface, or it is not written at
+//!   all and the reason is a warning naming the kind. Nothing is sampled, approximated or
+//!   closed up: a body whose faces are left out arrives open, and says so.
+//! - **No `PCURVE`.** The reader computes each face's parameter curves from its 3D edges
+//!   (`crates/kernel/src/step_in/mod.rs:1324` → `crates/smlib/src/pcurves.rs:15`), so the
+//!   writer never emits one; a face whose loop has an edge without an exact 3D curve is left
+//!   out instead.
+//!
+//! Deviation from the plan, stated on purpose: [`bodies_to_step`] returns
+//! `Result<(String, Vec<String>), String>`, not the plan's bare `Result<String, String>`, so the
+//! caller can show what was left out without reading the text again.
+//!
+//! Numbers are Part 21 reals with the shortest round-tripping decimal (`{:?}`, the style of
+//! `crates/kernel`'s own STEP writer): `0.1`, `10.0`, `1.E-7` — always with a `.`, so the reader
+//! takes them for reals, and never in a form Part 21 refuses.
+//!
+//! Orientation: the model orients a face's loops counter-clockwise about its **material**
+//! normal (`super::brep`, module doc lines 1-21), and STEP asks the loop in the file to be
+//! counter-clockwise about the **face's** normal — `ADVANCED_FACE`'s `same_sense` says whether
+//! that face normal is the surface's natural normal, it does not move the loop. So the writer
+//! emits every loop exactly as the model holds it and only `same_sense` carries the side: `.T.`
+//! when the material normal is the surface's natural normal, `.F.` when [`super::brep::Face`] is
+//! reversed.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+use super::brep::{BSplineCurve, BSplineSurface, Body, Curve, P3, Surface, Transform, add, cross, dot, norm, normalize, scale, sub};
+
+/// The bodies as one STEP file, and what of them could not be written.
+///
+/// `bodies` is `(name, body)` per body: the name becomes the body's `PRODUCT`,
+/// `MANIFOLD_SOLID_BREP` (or `SHELL_BASED_SURFACE_MODEL`) and shape representation name, so the
+/// reader names the imported body after it. `title` names the file in the header. Coordinates
+/// are millimetres and the file says so (`SI_UNIT(.MILLI.,.METRE.)`); each body's
+/// [`Transform`] is baked into its geometry, since STEP has one coordinate space per shape.
+///
+/// The warnings are one line each: per edge that has no exact STEP curve, per face that is left
+/// out and why, and a summary per body that lost faces or could not be written at all.
+pub fn bodies_to_step(bodies: &[(&str, &Body)], title: &str) -> Result<(String, Vec<String>), String> {
+    if bodies.is_empty() {
+        return Err("no bodies to write".into());
+    }
+    let mut w = StepWriter::default();
+    let contexts = write_context(&mut w);
+    let mut warnings: Vec<String> = Vec::new();
+    for (index, (name, body)) in bodies.iter().enumerate() {
+        let name = if name.trim().is_empty() { format!("body {}", index + 1) } else { (*name).to_string() };
+        let place = match body.transform {
+            None => Placement3::IDENTITY,
+            Some(transform) => match Placement3::of(transform) {
+                Ok(place) => place,
+                Err(why) => {
+                    warnings.push(format!("{name}: no face is written: {why}"));
+                    continue;
+                }
+            },
+        };
+        let (solid, closed) = {
+            let mut writer = BodyWriter::new(&mut w, body, &name, place);
+            let solid = writer.write();
+            warnings.append(&mut writer.warnings);
+            match solid {
+                Some(solid) => solid,
+                None => continue,
+            }
+        };
+        write_product(&mut w, &name, solid, closed, &contexts);
+    }
+    Ok((w.file(title), warnings))
+}
+
+/// One body's frame: the neutral model's [`Transform`] baked into every point and direction, so
+/// nothing below rescales a surface it cannot rescale exactly.
+#[derive(Clone, Copy)]
+struct Placement3 {
+    /// Rows of the linear part.
+    m: [[f64; 3]; 3],
+    /// The translation, in millimetres.
+    t: P3,
+    /// The one scale of the linear part.
+    scale: f64,
+}
+
+impl Placement3 {
+    const IDENTITY: Self = Self { m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], t: [0.0; 3], scale: 1.0 };
+
+    /// The frame, when its linear part is one rotation (no mirror) and one scale: the only
+    /// affine maps a STEP plane, cone, sphere and torus hold exactly, every radius scaling with
+    /// them. Anything else would need a surface STEP does not have, so the body is refused
+    /// rather than written wrong.
+    fn of(transform: Transform) -> Result<Self, String> {
+        let column = |j: usize| [transform.m[0][j], transform.m[1][j], transform.m[2][j]];
+        let (c0, c1, c2) = (column(0), column(1), column(2));
+        let square = dot(c0, c0);
+        if !(square.is_finite() && square > 0.0) {
+            return Err("its placement flattens the body".into());
+        }
+        let tolerance = 1e-9 * square;
+        let equal_length = |c: P3| (dot(c, c) - square).abs() <= tolerance;
+        let perpendicular = |a: P3, b: P3| dot(a, b).abs() <= tolerance;
+        if !(equal_length(c1) && equal_length(c2) && perpendicular(c0, c1) && perpendicular(c0, c2) && perpendicular(c1, c2)) {
+            return Err("its placement is not one rotation and one scale, which no STEP surface holds exactly".into());
+        }
+        if !(dot(c0, cross(c1, c2)) > 0.0) {
+            return Err("its placement mirrors the body".into());
+        }
+        Ok(Self { m: transform.m, t: transform.t, scale: square.sqrt() })
+    }
+
+    fn point(&self, p: P3) -> P3 {
+        add([dot(self.m[0], p), dot(self.m[1], p), dot(self.m[2], p)], self.t)
+    }
+
+    /// A direction: the linear part made a unit vector again (a similarity's scale does not
+    /// change a direction).
+    fn direction(&self, d: P3) -> P3 {
+        normalize([dot(self.m[0], d), dot(self.m[1], d), dot(self.m[2], d)])
+    }
+
+    fn length(&self, x: f64) -> f64 {
+        self.scale * x
+    }
+}
+
+/// The DATA section under construction: entities numbered from 1, geometry shared by its text.
+#[derive(Default)]
+struct StepWriter {
+    lines: Vec<String>,
+    next: u64,
+    /// Identical geometry (points, directions, curves, surfaces, placements) written once, as
+    /// the reader shares it. Topology is never shared: it is written per body index instead.
+    shared: HashMap<String, u64>,
+}
+
+impl StepWriter {
+    /// `body` under a new number.
+    fn fresh(&mut self, body: String) -> u64 {
+        self.next += 1;
+        let id = self.next;
+        self.lines.push(format!("#{id}={body};"));
+        id
+    }
+
+    /// `body` under its first number, when the same text was written before.
+    fn shared(&mut self, body: String) -> u64 {
+        if let Some(&id) = self.shared.get(&body) {
+            return id;
+        }
+        let id = self.fresh(body.clone());
+        self.shared.insert(body, id);
+        id
+    }
+
+    /// The whole exchange file: the header (with no time stamp, because this runs in the browser
+    /// too) and the entities written so far.
+    fn file(&self, title: &str) -> String {
+        let name = string(title);
+        let mut o = String::new();
+        o.push_str("ISO-10303-21;\nHEADER;\n");
+        let _ = writeln!(o, "FILE_DESCRIPTION(({name}),'2;1');");
+        let _ = writeln!(o, "FILE_NAME({name},'',(''),(''),'SolidCraft','SolidCraft','');");
+        o.push_str("FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n");
+        for line in &self.lines {
+            o.push_str(line);
+            o.push('\n');
+        }
+        o.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+        o
+    }
+}
+
+/// The application context and the geometric context that states millimetres and radians.
+struct Contexts {
+    /// `GEOMETRIC_REPRESENTATION_CONTEXT` with the units: what a shape representation refers to.
+    geometry: u64,
+    /// `PRODUCT_CONTEXT` a product names.
+    product: u64,
+    /// `PRODUCT_DEFINITION_CONTEXT` a product definition names.
+    definition: u64,
+}
+
+fn write_context(w: &mut StepWriter) -> Contexts {
+    let application = w.fresh("APPLICATION_CONTEXT('configuration controlled 3D designs of mechanical parts and assemblies')".into());
+    w.fresh(format!("APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#{application})"));
+    let product = w.fresh(format!("PRODUCT_CONTEXT('',#{application},'mechanical')"));
+    let definition = w.fresh(format!("PRODUCT_DEFINITION_CONTEXT('part definition',#{application},'design')"));
+    let length = w.fresh("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))".into());
+    let angle = w.fresh("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))".into());
+    let geometry =
+        w.fresh(format!("(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNIT_ASSIGNED_CONTEXT((#{length},#{angle}))REPRESENTATION_CONTEXT('',''))"));
+    Contexts { geometry, product, definition }
+}
+
+/// One body's product structure: a `PRODUCT` of its name, and the shape representation that
+/// holds the one solid or surface model written for it.
+fn write_product(w: &mut StepWriter, name: &str, item: u64, closed: bool, contexts: &Contexts) {
+    let text = string(name);
+    let product = w.fresh(format!("PRODUCT({text},{text},'',(#{product}))", product = contexts.product));
+    let formation = w.fresh(format!("PRODUCT_DEFINITION_FORMATION('','',#{product})"));
+    let definition = w.fresh(format!("PRODUCT_DEFINITION('design','',#{formation},#{context})", context = contexts.definition));
+    let shape = w.fresh(format!("PRODUCT_DEFINITION_SHAPE('','',#{definition})"));
+    let kind = if closed { "ADVANCED_BREP_SHAPE_REPRESENTATION" } else { "MANIFOLD_SURFACE_SHAPE_REPRESENTATION" };
+    let representation = w.fresh(format!("{kind}({text},(#{item}),#{context})", context = contexts.geometry));
+    w.fresh(format!("SHAPE_DEFINITION_REPRESENTATION(#{shape},#{representation})"));
+}
+
+/// A surface written for a face, with what the face must say about it.
+#[derive(Clone)]
+struct Emitted {
+    id: u64,
+    /// A note for the face's warning: the surface is the file's stored approximation, not exact.
+    note: Option<String>,
+}
+
+/// A body as STEP topology: shells of faces, and the solid or surface model that holds them.
+struct BodyWriter<'a> {
+    w: &'a mut StepWriter,
+    body: &'a Body,
+    /// The caller's name: the body's name in every warning.
+    name: String,
+    place: Placement3,
+    warnings: Vec<String>,
+    vertices: Vec<Option<u64>>,
+    edges: Vec<Option<u64>>,
+    surfaces: Vec<Option<Emitted>>,
+}
+
+impl<'a> BodyWriter<'a> {
+    fn new(w: &'a mut StepWriter, body: &'a Body, name: &str, place: Placement3) -> Self {
+        Self {
+            w,
+            body,
+            name: name.to_string(),
+            place,
+            warnings: Vec::new(),
+            vertices: vec![None; body.vertices.len()],
+            edges: vec![None; body.edges.len()],
+            surfaces: vec![None; body.surfaces.len()],
+        }
+    }
+
+    /// The body's topology; the closed flag says whether it is a solid (true) or a surface model
+    /// (false), or `None` when no face could be written at all.
+    fn write(&mut self) -> Option<(u64, bool)> {
+        let body = self.body;
+        // Every edge first: one warning per edge with no exact STEP curve, and no face that uses
+        // one is written afterwards. Edges a face does not use stay unwritten.
+        let mut used = vec![false; body.edges.len()];
+        for face in &body.faces {
+            for coedge in face.loops.iter().flatten() {
+                if let Some(slot) = used.get_mut(coedge.edge) {
+                    *slot = true;
+                }
+            }
+        }
+        for (index, is_used) in used.iter().enumerate() {
+            if !is_used {
+                continue;
+            }
+            if let Err(why) = self.edge(index) {
+                self.warnings.push(format!("{}: edge {index} is not written: {why}", self.name));
+            }
+        }
+        let mut shells: Vec<(u64, bool)> = Vec::new();
+        let mut skipped = 0usize;
+        for (lump_index, lump) in body.lumps.iter().enumerate() {
+            for (shell_index, shell) in lump.shells.iter().enumerate() {
+                let mut faces = Vec::with_capacity(shell.faces.len());
+                let mut complete = true;
+                for &face in &shell.faces {
+                    match self.face(face) {
+                        Ok(id) => faces.push(id),
+                        Err(why) => {
+                            complete = false;
+                            skipped += 1;
+                            self.warnings.push(format!("{}: face {face} is left out: {why}", self.name));
+                        }
+                    }
+                }
+                if !shell.wire_edges.is_empty() {
+                    self.warnings.push(format!(
+                        "{}: {} wire edges of shell {}.{} bound no face and are not written",
+                        self.name,
+                        shell.wire_edges.len(),
+                        lump_index + 1,
+                        shell_index + 1
+                    ));
+                }
+                if faces.is_empty() {
+                    continue;
+                }
+                // A shell STEP calls closed must have lost nothing: a face left out leaves a hole
+                // the reader would read as free edges.
+                let closed = complete && body.shell_is_closed(shell);
+                let list = refs(&faces);
+                let id = if closed { self.w.fresh(format!("CLOSED_SHELL('',({list}))")) } else { self.w.fresh(format!("OPEN_SHELL('',({list}))")) };
+                shells.push((id, closed));
+            }
+        }
+        if skipped > 0 {
+            self.warnings.push(format!("{}: {skipped} of {} faces left out, so the body arrives open", self.name, body.faces.len()));
+        }
+        let shell_count: usize = body.lumps.iter().map(|lump| lump.shells.len()).sum();
+        let Some(&(outer, outer_closed)) = shells.first() else {
+            self.warnings.push(format!("{}: no face could be written, so the body is left out", self.name));
+            return None;
+        };
+        let name = string(&self.name);
+        if body.lumps.len() == 1 && shells.len() == shell_count && outer_closed && shells.iter().all(|(_, closed)| *closed) {
+            if shells.len() == 1 {
+                return Some((self.w.fresh(format!("MANIFOLD_SOLID_BREP({name},#{outer})")), true));
+            }
+            let voids: Vec<u64> = shells.iter().skip(1).map(|(id, _)| *id).collect();
+            return Some((self.w.fresh(format!("BREP_WITH_VOIDS({name},#{outer},({}))", refs(&voids))), true));
+        }
+        let list: Vec<u64> = shells.iter().map(|(id, _)| *id).collect();
+        Some((self.w.fresh(format!("SHELL_BASED_SURFACE_MODEL({name},({}))", refs(&list))), false))
+    }
+
+    /// One face's `ADVANCED_FACE`, or why it is not written: no exact surface, a loop it cannot
+    /// write, or a reference the body does not hold. The message names no geometry kind, so the
+    /// one warning that names a refused surface or curve stays unique.
+    fn face(&mut self, index: usize) -> Result<u64, String> {
+        let body = self.body;
+        let face = body.faces.get(index).ok_or_else(|| "the body does not hold it".to_string())?;
+        let surface = body.surfaces.get(face.surface).ok_or_else(|| format!("its surface {} is not in the body", face.surface))?;
+        if face.loops.is_empty() && face.point_loops.is_empty() {
+            return Err("it has no loop".into());
+        }
+        let emitted = self.surface(face.surface)?;
+        // The model's loops already run counter-clockwise about the face's material normal, which
+        // is the winding STEP asks of the file's loop, so a loop is written exactly as it is and
+        // only `same_sense` says which side of the surface the material is on.
+        let reverse = face.reversed != step_flips(surface);
+        let mut bounds: Vec<u64> = Vec::with_capacity(face.loops.len() + face.point_loops.len());
+        for (loop_index, lp) in face.loops.iter().enumerate() {
+            if lp.is_empty() {
+                return Err("it has an empty loop".into());
+            }
+            let mut uses = Vec::with_capacity(lp.len());
+            for coedge in lp {
+                let edge =
+                    self.edges.get(coedge.edge).copied().flatten().ok_or_else(|| format!("it uses edge {}, which is not written", coedge.edge))?;
+                uses.push(self.w.fresh(format!("ORIENTED_EDGE('',*,*,#{edge},{})", flag(coedge.forward))));
+            }
+            let edges = self.w.fresh(format!("EDGE_LOOP('',({}))", refs(&uses)));
+            let kind = if loop_index == 0 { "FACE_OUTER_BOUND" } else { "FACE_BOUND" };
+            bounds.push(self.w.fresh(format!("{kind}('',#{edges},.T.)")));
+        }
+        for (loop_index, vertex) in face.point_loops.iter().enumerate() {
+            let vertex = self.vertex(*vertex)?;
+            let lp = self.w.fresh(format!("VERTEX_LOOP('',#{vertex})"));
+            let kind = if face.loops.is_empty() && loop_index == 0 { "FACE_OUTER_BOUND" } else { "FACE_BOUND" };
+            bounds.push(self.w.fresh(format!("{kind}('',#{lp},.T.)")));
+        }
+        if let Some(note) = &emitted.note {
+            self.warnings.push(format!("{}: face {index}: {note}", self.name));
+        }
+        Ok(self.w.fresh(format!("ADVANCED_FACE('',({}),#{},{})", refs(&bounds), emitted.id, flag(!reverse))))
+    }
+
+    /// One edge's `EDGE_CURVE`, or why it is not written. STEP's `same_sense` is `.T.` because the
+    /// model's edges already run along increasing parameter of their curve.
+    fn edge(&mut self, index: usize) -> Result<u64, String> {
+        if let Some(id) = self.edges.get(index).copied().flatten() {
+            return Ok(id);
+        }
+        let body = self.body;
+        let edge = body.edges.get(index).ok_or_else(|| "the body does not hold it".to_string())?;
+        let curve = body.curves.get(edge.curve).ok_or_else(|| format!("its curve {} is not in the body", edge.curve))?;
+        let geometry = self.curve_entity(curve)?;
+        let [start, end] = edge.vertices;
+        let start = self.vertex(start)?;
+        let end = self.vertex(end)?;
+        let id = self.w.fresh(format!("EDGE_CURVE('',#{start},#{end},#{geometry},.T.)"));
+        if let Some(slot) = self.edges.get_mut(index) {
+            *slot = Some(id);
+        }
+        Ok(id)
+    }
+
+    fn vertex(&mut self, index: usize) -> Result<u64, String> {
+        if let Some(id) = self.vertices.get(index).copied().flatten() {
+            return Ok(id);
+        }
+        let body = self.body;
+        let vertex = body.vertices.get(index).ok_or_else(|| format!("vertex {index} is not in the body"))?;
+        let point = self.point(vertex.point)?;
+        let id = self.w.fresh(format!("VERTEX_POINT('',#{point})"));
+        if let Some(slot) = self.vertices.get_mut(index) {
+            *slot = Some(id);
+        }
+        Ok(id)
+    }
+
+    fn surface(&mut self, index: usize) -> Result<Emitted, String> {
+        if let Some(emitted) = self.surfaces.get(index).cloned().flatten() {
+            return Ok(emitted);
+        }
+        let body = self.body;
+        let surface = body.surfaces.get(index).ok_or_else(|| format!("its surface {index} is not in the body"))?;
+        let emitted = self.surface_entity(surface)?;
+        if let Some(slot) = self.surfaces.get_mut(index) {
+            *slot = Some(emitted.clone());
+        }
+        Ok(emitted)
+    }
+
+    /// The surface as its exact STEP entity, or why STEP has none: the refusal names the kind.
+    fn surface_entity(&mut self, surface: &Surface) -> Result<Emitted, String> {
+        let exact = |id| Ok(Emitted { id, note: None });
+        match surface {
+            Surface::Plane { origin, normal, u_dir } => {
+                let position = self.axis2(*origin, *normal, *u_dir)?;
+                exact(self.w.shared(format!("PLANE('',#{position})")))
+            }
+            Surface::Cone { origin, axis, ref_dir, radius, half_angle } => {
+                let radius = self.place.length(*radius);
+                if !radius.is_finite() || !half_angle.is_finite() {
+                    return Err("a cone whose radius or half angle is not a number".into());
+                }
+                let position = self.axis2(*origin, *axis, *ref_dir)?;
+                if *half_angle == 0.0 {
+                    if !(radius > 0.0) {
+                        return Err(format!("a cylinder of radius {} mm", real(radius)));
+                    }
+                    return exact(self.w.shared(format!("CYLINDRICAL_SURFACE('',#{position},{})", real(radius))));
+                }
+                if !(radius >= 0.0) {
+                    return Err(format!("a cone of negative radius {} mm", real(radius)));
+                }
+                if !(half_angle.abs() < std::f64::consts::FRAC_PI_2 && half_angle.abs() > 1e-12) {
+                    return Err(format!("a cone of half angle {} rad", real(*half_angle)));
+                }
+                exact(self.w.shared(format!("CONICAL_SURFACE('',#{position},{},{})", real(radius), real(*half_angle))))
+            }
+            Surface::Sphere { center, axis, ref_dir, radius } => {
+                let radius = self.place.length(*radius);
+                if !(radius > 0.0 && radius.is_finite()) {
+                    return Err(format!("a sphere of radius {} mm", real(radius)));
+                }
+                let position = self.axis2(*center, *axis, *ref_dir)?;
+                exact(self.w.shared(format!("SPHERICAL_SURFACE('',#{position},{})", real(radius))))
+            }
+            Surface::Torus { center, axis, ref_dir, major, minor } => {
+                let major = self.place.length(*major);
+                let minor = self.place.length(*minor);
+                if !(major.is_finite() && minor > 0.0 && minor.is_finite()) {
+                    return Err(format!("a torus of radii {} and {} mm", real(major), real(minor)));
+                }
+                let position = self.axis2(*center, *axis, *ref_dir)?;
+                exact(self.w.shared(format!("TOROIDAL_SURFACE('',#{position},{},{})", real(major), real(minor))))
+            }
+            Surface::BSpline(bspline) => self.bspline_surface_entity(bspline),
+            Surface::Extrusion { curve, dir } => {
+                let profile = self.curve_entity(curve)?;
+                let axis = self.vector(*dir)?;
+                exact(self.w.shared(format!("SURFACE_OF_LINEAR_EXTRUSION('',#{profile},#{axis})")))
+            }
+            Surface::Revolution { curve, origin, axis } => {
+                let profile = self.curve_entity(curve)?;
+                let axis = self.axis1(*origin, *axis)?;
+                exact(self.w.shared(format!("SURFACE_OF_REVOLUTION('',#{profile},#{axis})")))
+            }
+            Surface::Ruled { .. } => Err("a ruled surface is not written".into()),
+            Surface::ArcSweep { .. } => Err("an arc sweep surface is not written".into()),
+            Surface::RollingBall { radius, stored, .. } => match stored {
+                None => Err("a rolling-ball blend stored without its approximation is not written".into()),
+                Some(stored) => {
+                    let mut emitted = self.surface_entity(stored)?;
+                    emitted.note = Some(format!(
+                        "a rolling-ball blend (ball radius {} mm) is written as the file's stored approximation of it, not as the exact blend",
+                        real(self.place.length(*radius))
+                    ));
+                    Ok(emitted)
+                }
+            },
+            Surface::Offset { .. } => Err("an offset surface is not written".into()),
+            Surface::Unknown(why) => Err(format!("an unknown surface ({why})")),
+        }
+    }
+
+    /// `AXIS2_PLACEMENT_3D` of a surface: origin, axis, and the reference direction that fixes
+    /// where its parameter zero is.
+    fn axis2(&mut self, origin: P3, axis: P3, ref_dir: P3) -> Result<u64, String> {
+        let point = self.point(origin)?;
+        let z = self.direction(axis)?;
+        let x = self.direction(ref_dir)?;
+        Ok(self.w.shared(format!("AXIS2_PLACEMENT_3D('',#{point},#{z},#{x})")))
+    }
+
+    fn axis1(&mut self, origin: P3, axis: P3) -> Result<u64, String> {
+        let point = self.point(origin)?;
+        let direction = self.direction(axis)?;
+        Ok(self.w.shared(format!("AXIS1_PLACEMENT('',#{point},#{direction})")))
+    }
+
+    fn point(&mut self, p: P3) -> Result<u64, String> {
+        let p = self.place.point(p);
+        if !p.iter().all(|x| x.is_finite()) {
+            return Err("a point that is not a finite number".into());
+        }
+        Ok(self.w.shared(format!("CARTESIAN_POINT('',({}))", coords(p))))
+    }
+
+    fn direction(&mut self, d: P3) -> Result<u64, String> {
+        let d = self.place.direction(d);
+        if !(norm(d) > 0.5 && d.iter().all(|x| x.is_finite())) {
+            return Err("a direction of no length".into());
+        }
+        Ok(self.w.shared(format!("DIRECTION('',({}))", coords(d))))
+    }
+
+    /// A `VECTOR` of magnitude 1: a line's and an extrusion's parameter is then a length in
+    /// millimetres, as the model's is.
+    fn vector(&mut self, d: P3) -> Result<u64, String> {
+        let direction = self.direction(d)?;
+        Ok(self.w.shared(format!("VECTOR('',#{direction},{})", real(1.0))))
+    }
+
+    /// The curve as its exact STEP entity, or why STEP has none: the refusal names the kind.
+    fn curve_entity(&mut self, curve: &Curve) -> Result<u64, String> {
+        match curve {
+            Curve::Line { origin, dir } => {
+                let point = self.point(*origin)?;
+                let vector = self.vector(*dir)?;
+                Ok(self.w.shared(format!("LINE('',#{point},#{vector})")))
+            }
+            Curve::Ellipse { center, normal, major_dir, major, minor } => {
+                let major = self.place.length(*major);
+                let minor = self.place.length(*minor);
+                if !(major > 0.0 && minor > 0.0 && major.is_finite() && minor.is_finite()) {
+                    return Err(format!("an ellipse of semi axes {} and {} mm", real(major), real(minor)));
+                }
+                let position = self.axis2(*center, *normal, *major_dir)?;
+                if (major - minor).abs() <= 1e-12 * major.abs() {
+                    return Ok(self.w.shared(format!("CIRCLE('',#{position},{})", real(major))));
+                }
+                Ok(self.w.shared(format!("ELLIPSE('',#{position},{},{})", real(major), real(minor))))
+            }
+            Curve::BSpline(bspline) => self.bspline_curve_entity(bspline),
+            Curve::Interpolated { params, points } => {
+                let bspline = interpolated_bspline(params, points)?;
+                self.bspline_curve_entity(&bspline)
+            }
+            Curve::OnSurface { surface, pcurve } => match &**surface {
+                // A curve on a plane lifts exactly: the parameter curve's poles, placed.
+                Surface::Plane { origin, normal, u_dir } => {
+                    if !pcurve.is_valid() {
+                        return Err("a curve on a plane whose parameter curve is malformed".into());
+                    }
+                    let y = cross(*normal, *u_dir);
+                    let poles = pcurve.poles.iter().map(|&[u, v]| add(*origin, add(scale(*u_dir, u), scale(y, v)))).collect();
+                    let lifted = BSplineCurve {
+                        degree: pcurve.degree,
+                        knots: pcurve.knots.clone(),
+                        mults: pcurve.mults.clone(),
+                        poles,
+                        weights: pcurve.weights.clone(),
+                        periodic: false,
+                    };
+                    self.bspline_curve_entity(&lifted)
+                }
+                other => Err(format!("a curve on a {} surface, which lifts exactly only on a plane", other.kind())),
+            },
+            Curve::Helix(helix) => {
+                Err(format!("a helix of {:.3} turns ({} knot spans) is a rational B-spline from Step 4 on", helix.turns(), helix.spans))
+            }
+            Curve::Unknown(why) => Err(format!("an unknown curve ({why})")),
+        }
+    }
+
+    fn bspline_curve_entity(&mut self, bspline: &BSplineCurve) -> Result<u64, String> {
+        if !bspline.is_valid() {
+            return Err("a B-spline curve whose control points and knots disagree".into());
+        }
+        if !bspline.knots.iter().all(|x| x.is_finite()) || !bspline.mults.iter().all(|m| *m > 0) {
+            return Err("a B-spline curve with a knot that is not a number".into());
+        }
+        let mut points = Vec::with_capacity(bspline.poles.len());
+        for &pole in &bspline.poles {
+            points.push(format!("#{}", self.point(pole)?));
+        }
+        let degree = bspline.degree;
+        let net = points.join(",");
+        let knots = reals(&bspline.knots);
+        let mults = ints(&bspline.mults);
+        let closed = flag(bspline.periodic);
+        // `self_intersect` is unknown: the model does not record it.
+        let common = format!("{degree},({net}),.UNSPECIFIED.,{closed},.U.");
+        Ok(match &bspline.weights {
+            None => self.w.shared(format!("B_SPLINE_CURVE_WITH_KNOTS('',{common},{mults},{knots},.UNSPECIFIED.)")),
+            Some(weights) => {
+                if weights.len() != bspline.poles.len() || !weights.iter().all(|x| x.is_finite()) {
+                    return Err("a rational B-spline curve whose weights do not match its control points".into());
+                }
+                self.w.shared(format!(
+                    "(BOUNDED_CURVE()B_SPLINE_CURVE({common})B_SPLINE_CURVE_WITH_KNOTS({mults},{knots},.UNSPECIFIED.)CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE(({}))REPRESENTATION_ITEM(''))",
+                    reals(weights)
+                ))
+            }
+        })
+    }
+
+    fn bspline_surface_entity(&mut self, bspline: &BSplineSurface) -> Result<Emitted, String> {
+        if !bspline.is_valid() {
+            return Err("a B-spline surface whose control net and knots disagree".into());
+        }
+        if !bspline.u_knots.iter().chain(&bspline.v_knots).all(|x| x.is_finite()) {
+            return Err("a B-spline surface with a knot that is not a number".into());
+        }
+        let mut net: Vec<String> = Vec::with_capacity(bspline.nu);
+        let mut weight_rows: Vec<String> = Vec::with_capacity(bspline.nu);
+        for row in 0..bspline.nu {
+            let start = row.checked_mul(bspline.nv).ok_or_else(|| "a B-spline surface of impossible size".to_string())?;
+            let poles = bspline.poles.get(start..start + bspline.nv).ok_or_else(|| "a B-spline surface with a short control net".to_string())?;
+            let mut points = Vec::with_capacity(bspline.nv);
+            for &pole in poles {
+                points.push(format!("#{}", self.point(pole)?));
+            }
+            net.push(format!("({})", points.join(",")));
+            if let Some(weights) = &bspline.weights {
+                let row = weights.get(start..start + bspline.nv).ok_or_else(|| "a rational B-spline surface with short weight rows".to_string())?;
+                if !row.iter().all(|x| x.is_finite()) {
+                    return Err("a rational B-spline surface with a weight that is not a number".into());
+                }
+                weight_rows.push(format!("({})", reals(row)));
+            }
+        }
+        let (u_degree, v_degree) = (bspline.u_degree, bspline.v_degree);
+        let net = net.join(",");
+        // Periodic surfaces are stored clamped and closed, so the knots go in as they are.
+        let u_closed = flag(bspline.u_closed || bspline.u_periodic);
+        let v_closed = flag(bspline.v_closed || bspline.v_periodic);
+        let common = format!("{u_degree},{v_degree},({net}),.UNSPECIFIED.,{u_closed},{v_closed},.U.");
+        let knots =
+            format!("{},{},{},{},.UNSPECIFIED.", ints(&bspline.u_mults), ints(&bspline.v_mults), reals(&bspline.u_knots), reals(&bspline.v_knots));
+        let id = match &bspline.weights {
+            None => self.w.shared(format!("B_SPLINE_SURFACE_WITH_KNOTS('',{common},{knots})")),
+            Some(_) => self.w.shared(format!(
+                "(BOUNDED_SURFACE()B_SPLINE_SURFACE({common})B_SPLINE_SURFACE_WITH_KNOTS({knots})GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_SURFACE(({}))REPRESENTATION_ITEM('')SURFACE())",
+                weight_rows.join(",")
+            )),
+        };
+        Ok(Emitted { id, note: None })
+    }
+}
+
+/// Whether STEP's natural normal of the surface is the model's reversed. It never is, for any
+/// surface this writer emits: STEP's `u` and `v` are the model's, `SURFACE_OF_REVOLUTION`
+/// included, where STEP's `u` is the angle just as the model's is
+/// (`solidcore/crates/solidcore-step/src/topology/swept.rs:421-430`), so both parametric normals
+/// are ∂/∂u × ∂/∂v of the same parameters and coincide. The seam stays so that a surface which
+/// ever disagrees has one place to say so.
+fn step_flips(_surface: &Surface) -> bool {
+    false
+}
+
+/// The model's `Interpolated` curve as an exact B-spline: on each span the model evaluates the
+/// cubic Lagrange polynomial through the four points around it, and that polynomial is the same
+/// Bézier piece here (degree 1 below four points, where the model interpolates linearly).
+///
+/// `Err` when the curve is malformed, or when a span's Bézier does not reproduce the model's own
+/// evaluation: the edge is then left out rather than written approximately.
+fn interpolated_bspline(params: &[f64], points: &[P3]) -> Result<BSplineCurve, String> {
+    let count = params.len();
+    if points.len() != count {
+        return Err("an interpolated curve whose parameters and points disagree".into());
+    }
+    if count < 2 {
+        return Err("an interpolated curve of fewer than two points".into());
+    }
+    if !params.iter().all(|x| x.is_finite()) || !params.windows(2).all(|w| w[0] < w[1]) {
+        return Err("an interpolated curve whose parameters are not increasing".into());
+    }
+    if count < 4 {
+        // A clamped linear B-spline: repeated ends, simple interior knots, so the multiplicities
+        // sum to `poles + degree + 1`, which is what [`BSplineCurve::is_valid`] requires.
+        let mut mults = vec![1; count];
+        mults[0] = 2;
+        mults[count - 1] = 2;
+        return Ok(BSplineCurve { degree: 1, knots: params.to_vec(), mults, poles: points.to_vec(), weights: None, periodic: false });
+    }
+    let spans = count - 1;
+    let mut poles: Vec<P3> = Vec::with_capacity(3 * spans + 1);
+    for span in 0..spans {
+        // The four points the model's evaluation uses on this span: the window it walks.
+        let first = span.saturating_sub(1).min(count - 4);
+        let knots: [f64; 4] = params
+            .get(first..first + 4)
+            .and_then(|w| <[f64; 4]>::try_from(w).ok())
+            .ok_or_else(|| "an interpolated curve with a short parameter window".to_string())?;
+        let window: [P3; 4] = points
+            .get(first..first + 4)
+            .and_then(|w| <[P3; 4]>::try_from(w).ok())
+            .ok_or_else(|| "an interpolated curve with a short point window".to_string())?;
+        let (start, end) = (params[span], params[span + 1]);
+        let last = newton_value(&knots, &window, end);
+        let is_first = poles.is_empty();
+        if is_first {
+            poles.push(newton_value(&knots, &window, start));
+        }
+        let first_control = *poles.last().ok_or_else(|| "an interpolated curve with no control point".to_string())?;
+        let third = (end - start) / 3.0;
+        poles.push(add(first_control, scale(newton_derivative(&knots, &window, start), third)));
+        poles.push(sub(last, scale(newton_derivative(&knots, &window, end), third)));
+        poles.push(last);
+    }
+    let mut mults = vec![3; count];
+    mults[0] = 4;
+    mults[spans] = 4;
+    let curve = BSplineCurve { degree: 3, knots: params.to_vec(), mults, poles, weights: None, periodic: false };
+    if !curve.is_valid() {
+        return Err("an interpolated curve whose B-spline is malformed".into());
+    }
+    // What the curve is written as must be what the model evaluates, not merely near it.
+    let model = Curve::Interpolated { params: params.to_vec(), points: points.to_vec() };
+    let size = points.iter().fold(1.0_f64, |size, p| size.max(norm(*p)));
+    for span in 0..spans {
+        for fraction in [0.25, 0.5, 0.75] {
+            let t = params[span] + (params[span + 1] - params[span]) * fraction;
+            if !(norm(sub(curve.eval(t), model.eval(t))) <= 1e-9 * size) {
+                return Err(format!("the interpolation of points {} to {} is not this cubic within 1e-9 mm", span, span + 1));
+            }
+        }
+    }
+    Ok(curve)
+}
+
+/// The Newton form's coefficients of the cubic through `points` at `knots` (divided differences).
+fn newton_coefficients(knots: &[f64; 4], points: &[P3; 4]) -> [P3; 4] {
+    let mut differences = *points;
+    let mut coefficients = *points;
+    for order in 1..4 {
+        for k in (order..4).rev() {
+            differences[k] = scale(sub(differences[k], differences[k - 1]), 1.0 / (knots[k] - knots[k - order]));
+        }
+        coefficients[order] = differences[order];
+    }
+    coefficients
+}
+
+fn newton_value(knots: &[f64; 4], points: &[P3; 4], t: f64) -> P3 {
+    let c = newton_coefficients(knots, points);
+    let mut value = c[3];
+    for k in (0..3).rev() {
+        value = add(c[k], scale(value, t - knots[k]));
+    }
+    value
+}
+
+fn newton_derivative(knots: &[f64; 4], points: &[P3; 4], t: f64) -> P3 {
+    let c = newton_coefficients(knots, points);
+    // P'(t) = c1 + c2 ((t - a0) + (t - a1)) + c3 ((t - a0)(t - a1) + (t - a0)(t - a2) + (t - a1)(t - a2)).
+    let cross = |i: usize, j: usize| (t - knots[i]) * (t - knots[j]);
+    let second = scale(c[2], (t - knots[0]) + (t - knots[1]));
+    let third = scale(c[3], cross(0, 1) + cross(0, 2) + cross(1, 2));
+    add(c[1], add(second, third))
+}
+
+/// A Part 21 real, as `crates/kernel`'s writer spells it: Rust's shortest round-tripping decimal,
+/// given a `.` so it is a real and an `E` exponent. A value that is not finite has no Part 21
+/// form: it is written `0.` and never reaches here, because every emitter refuses it first.
+fn real(x: f64) -> String {
+    if !x.is_finite() {
+        return "0.".into();
+    }
+    let text = format!("{x:?}");
+    match text.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => {
+            let mantissa = if mantissa.contains('.') { mantissa.to_string() } else { format!("{mantissa}.") };
+            format!("{mantissa}E{exponent}")
+        }
+        None if text.contains('.') => text,
+        None => format!("{text}."),
+    }
+}
+
+/// A Part 21 string literal: quotes doubled, backslash doubled, control characters dropped, and
+/// anything above ASCII in the `\X2\`/`\X4\` escapes ISO 10303-21 defines.
+fn string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('\'');
+    for c in text.chars() {
+        match c {
+            '\'' => out.push_str("''"),
+            '\\' => out.push_str("\\\\"),
+            c if c.is_ascii() && !c.is_ascii_control() => out.push(c),
+            c if c.is_ascii_control() => {}
+            c if u32::from(c) <= 0xFFFF => {
+                let _ = write!(out, "\\X2\\{:04X}\\X0\\", u32::from(c));
+            }
+            c => {
+                let _ = write!(out, "\\X4\\{:08X}\\X0\\", u32::from(c));
+            }
+        }
+    }
+    out.push('\'');
+    out
+}
+
+fn coords(p: P3) -> String {
+    format!("{},{},{}", real(p[0]), real(p[1]), real(p[2]))
+}
+
+fn flag(value: bool) -> &'static str {
+    if value { ".T." } else { ".F." }
+}
+
+fn refs(ids: &[u64]) -> String {
+    refs_of(ids.iter().map(|id| format!("#{id}")))
+}
+
+fn reals(values: &[f64]) -> String {
+    refs_of(values.iter().map(|x| real(*x)))
+}
+
+fn ints(values: &[usize]) -> String {
+    refs_of(values.iter().map(|x| x.to_string()))
+}
+
+fn refs_of(items: impl Iterator<Item = String>) -> String {
+    let mut out = String::new();
+    for (index, item) in items.enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&item);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::brep::{BSplineCurve, BSplineCurve2d, BlendSupport, Coedge, Edge, Face, Lump, Shell, Vertex};
+    use super::*;
+
+    /// The box `[0, 10]^3`: six planes, twelve shared lines, eight vertices, every edge used once
+    /// each way, so it is a closed solid.
+    fn cube() -> Body {
+        let corners = [
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [0.0, 0.0, 10.0],
+            [10.0, 0.0, 10.0],
+            [10.0, 10.0, 10.0],
+            [0.0, 10.0, 10.0],
+        ];
+        let faces: [(P3, P3, [usize; 4]); 6] = [
+            ([0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0, 3, 2, 1]),
+            ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [4, 5, 6, 7]),
+            ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0, 1, 5, 4]),
+            ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [3, 7, 6, 2]),
+            ([-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0, 4, 7, 3]),
+            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1, 2, 6, 5]),
+        ];
+        let mut edges: Vec<Edge> = Vec::new();
+        let mut curves: Vec<Curve> = Vec::new();
+        let mut surfaces: Vec<Surface> = Vec::new();
+        let mut out: Vec<Face> = Vec::new();
+        let mut seen: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
+        for (normal, u_dir, quad) in faces {
+            let mut lp = Vec::new();
+            for k in 0..4 {
+                let (a, b) = (quad[k], quad[(k + 1) % 4]);
+                let key = (a.min(b), a.max(b));
+                let edge = match seen.get(&key) {
+                    Some(&edge) => edge,
+                    None => {
+                        let (p, q) = (corners[key.0], corners[key.1]);
+                        let direction = sub(q, p);
+                        let edge = edges.len();
+                        edges.push(Edge { curve: curves.len(), t: [0.0, norm(direction)], vertices: [key.0, key.1], tolerance: 0.0 });
+                        curves.push(Curve::Line { origin: p, dir: normalize(direction) });
+                        seen.insert(key, edge);
+                        edge
+                    }
+                };
+                lp.push(Coedge { edge, forward: a == key.0 });
+            }
+            surfaces.push(Surface::Plane { origin: corners[quad[0]], normal, u_dir });
+            out.push(Face { surface: surfaces.len() - 1, reversed: false, double_sided: false, loops: vec![lp], point_loops: Vec::new() });
+        }
+        Body {
+            lumps: vec![Lump { shells: vec![Shell { faces: (0..out.len()).collect(), wire_edges: Vec::new() }] }],
+            faces: out,
+            edges,
+            vertices: corners.iter().map(|&point| Vertex { point, tolerance: 0.0 }).collect(),
+            curves,
+            surfaces,
+            transform: None,
+        }
+    }
+
+    /// A body of one face on `surface`, whose one loop is the closed edge on `curve` at
+    /// `[10, 0, 0]`: enough to see which entity the writer makes of the surface or the curve.
+    fn one_face(surface: Surface, curve: Curve) -> Body {
+        Body {
+            lumps: vec![Lump { shells: vec![Shell { faces: vec![0], wire_edges: Vec::new() }] }],
+            faces: vec![Face {
+                surface: 0,
+                reversed: false,
+                double_sided: false,
+                loops: vec![vec![Coedge { edge: 0, forward: true }]],
+                point_loops: Vec::new(),
+            }],
+            edges: vec![Edge { curve: 0, t: [0.0, 1.0], vertices: [0, 0], tolerance: 0.0 }],
+            vertices: vec![Vertex { point: [10.0, 0.0, 0.0], tolerance: 0.0 }],
+            curves: vec![curve],
+            surfaces: vec![surface],
+            transform: None,
+        }
+    }
+
+    fn line() -> Curve {
+        Curve::Line { origin: [0.0, 0.0, 0.0], dir: [1.0, 0.0, 0.0] }
+    }
+
+    fn plane() -> Surface {
+        Surface::Plane { origin: [0.0; 3], normal: [0.0, 0.0, 1.0], u_dir: [1.0, 0.0, 0.0] }
+    }
+
+    fn write(body: &Body) -> (String, Vec<String>) {
+        bodies_to_step(&[("Part", body)], "part.step").expect("a body writes")
+    }
+
+    fn faces_written(text: &str) -> usize {
+        text.matches("ADVANCED_FACE(").count()
+    }
+
+    /// A clamped cubic four-point B-spline surface on the unit square.
+    fn bspline_surface() -> BSplineSurface {
+        BSplineSurface {
+            u_degree: 3,
+            v_degree: 3,
+            u_knots: vec![0.0, 1.0],
+            u_mults: vec![4, 4],
+            v_knots: vec![0.0, 1.0],
+            v_mults: vec![4, 4],
+            nu: 4,
+            nv: 4,
+            poles: (0..16).map(|i| [f64::from(i % 4), f64::from(i / 4), 5.0]).collect(),
+            weights: None,
+            u_periodic: false,
+            v_periodic: false,
+            u_closed: false,
+            v_closed: false,
+        }
+    }
+
+    #[test]
+    fn a_cube_is_a_closed_manifold_solid_brep() {
+        let (text, warnings) = write(&cube());
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(faces_written(&text), 6);
+        for entity in [
+            "ISO-10303-21;",
+            "FILE_DESCRIPTION(('part.step'),'2;1');",
+            "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));",
+            "SI_UNIT(.MILLI.,.METRE.)",
+            "PRODUCT('Part','Part'",
+            "PRODUCT_DEFINITION(",
+            "ADVANCED_BREP_SHAPE_REPRESENTATION('Part'",
+            "MANIFOLD_SOLID_BREP('Part'",
+            "CLOSED_SHELL(",
+            "FACE_OUTER_BOUND(",
+            "EDGE_LOOP(",
+            "ORIENTED_EDGE('',*,*,",
+            "EDGE_CURVE(",
+            "VERTEX_POINT(",
+            "PLANE(",
+            "LINE(",
+            "CARTESIAN_POINT(",
+            "END-ISO-10303-21;",
+        ] {
+            assert!(text.contains(entity), "{entity} missing:\n{text}");
+        }
+        assert!(!text.contains("OPEN_SHELL("), "{text}");
+        assert!(!text.contains("PCURVE"), "a PCURVE is a correctness risk:\n{text}");
+        assert_eq!(text.matches("VERTEX_POINT(").count(), 8);
+        assert_eq!(text.matches("EDGE_CURVE(").count(), 12);
+    }
+
+    #[test]
+    fn an_open_body_is_a_shell_based_surface_model() {
+        let (text, warnings) = write(&one_face(plane(), line()));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(text.contains("SHELL_BASED_SURFACE_MODEL('Part'"));
+        assert!(text.contains("MANIFOLD_SURFACE_SHAPE_REPRESENTATION('Part'"));
+        assert!(text.contains("OPEN_SHELL("));
+        assert!(!text.contains("MANIFOLD_SOLID_BREP("));
+    }
+
+    #[test]
+    fn every_expressible_surface_kind_is_written_without_a_warning() {
+        let cylinder = Surface::Cone { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], ref_dir: [1.0, 0.0, 0.0], radius: 5.0, half_angle: 0.0 };
+        let cone =
+            Surface::Cone { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], ref_dir: [1.0, 0.0, 0.0], radius: 5.0, half_angle: std::f64::consts::FRAC_PI_4 };
+        let sphere = Surface::Sphere { center: [0.0; 3], axis: [0.0, 0.0, 1.0], ref_dir: [1.0, 0.0, 0.0], radius: 5.0 };
+        let torus = Surface::Torus { center: [0.0; 3], axis: [0.0, 0.0, 1.0], ref_dir: [1.0, 0.0, 0.0], major: 10.0, minor: 2.0 };
+        let revolution = Surface::Revolution { curve: line(), origin: [0.0; 3], axis: [0.0, 0.0, 1.0] };
+        let extrusion = Surface::Extrusion { curve: line(), dir: [0.0, 0.0, 1.0] };
+        let table: [(Surface, &str); 7] = [
+            (cylinder, "CYLINDRICAL_SURFACE("),
+            (cone, "CONICAL_SURFACE("),
+            (sphere, "SPHERICAL_SURFACE("),
+            (torus, "TOROIDAL_SURFACE("),
+            (Surface::BSpline(bspline_surface()), "B_SPLINE_SURFACE_WITH_KNOTS("),
+            (revolution, "SURFACE_OF_REVOLUTION("),
+            (extrusion, "SURFACE_OF_LINEAR_EXTRUSION("),
+        ];
+        for (surface, entity) in table {
+            let (text, warnings) = write(&one_face(surface, line()));
+            assert!(warnings.is_empty(), "{entity}: {warnings:?}");
+            assert_eq!(faces_written(&text), 1, "{entity}:\n{text}");
+            assert!(text.contains(entity), "{entity} missing:\n{text}");
+        }
+        // The revolution's axis and the extrusion's vector are entities of their own.
+        assert!(
+            write(&one_face(Surface::Revolution { curve: line(), origin: [0.0; 3], axis: [0.0, 0.0, 1.0] }, line())).0.contains("AXIS1_PLACEMENT(")
+        );
+        assert!(write(&one_face(Surface::Extrusion { curve: line(), dir: [0.0, 0.0, 1.0] }, line())).0.contains("VECTOR("));
+    }
+
+    #[test]
+    fn a_rational_surface_is_written_as_the_complex_entity() {
+        let mut surface = bspline_surface();
+        surface.weights = Some(vec![0.5; 16]);
+        let (text, warnings) = write(&one_face(Surface::BSpline(surface), line()));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(text.contains("(BOUNDED_SURFACE()B_SPLINE_SURFACE("), "{text}");
+        assert!(text.contains("RATIONAL_B_SPLINE_SURFACE(("), "{text}");
+        assert!(text.contains("B_SPLINE_SURFACE_WITH_KNOTS("), "{text}");
+    }
+
+    #[test]
+    fn every_refused_surface_kind_leaves_its_face_out_and_names_the_kind() {
+        let ruled = Surface::Ruled { from: line(), to: Curve::Line { origin: [0.0, 10.0, 0.0], dir: [1.0, 0.0, 0.0] } };
+        let arc_sweep = Surface::ArcSweep { sections: vec![line()], weights: vec![1.0] };
+        let blend = Surface::RollingBall {
+            supports: Box::new([BlendSupport::Curve(line()), BlendSupport::Curve(line())]),
+            spine: line(),
+            range: [0.0, 1.0],
+            needed: [0.0, 1.0],
+            radius: 2.0,
+            stored: None,
+        };
+        let offset = Surface::Offset { basis: Box::new(plane()), distance: 1.0 };
+        let unknown = Surface::Unknown("a surface the file did not describe".into());
+        let table: [(Surface, &str); 5] =
+            [(ruled, "ruled"), (arc_sweep, "arc sweep"), (blend, "rolling-ball blend"), (offset, "offset"), (unknown, "unknown")];
+        for (surface, kind) in table {
+            let (text, warnings) = write(&one_face(surface, line()));
+            assert_eq!(faces_written(&text), 0, "{kind} wrote a face:\n{text}");
+            assert!(!text.contains("SHELL_BASED_SURFACE_MODEL("), "{kind}:\n{text}");
+            let naming: Vec<&String> = warnings.iter().filter(|w| w.contains(kind)).collect();
+            assert_eq!(naming.len(), 1, "{kind}: {warnings:?}");
+            assert!(naming[0].contains("face 0 is left out"), "{kind}: {warnings:?}");
+        }
+    }
+
+    #[test]
+    fn a_rolling_ball_blend_is_written_as_the_stored_approximation() {
+        let blend = Surface::RollingBall {
+            supports: Box::new([BlendSupport::Surface(plane()), BlendSupport::Surface(plane())]),
+            spine: line(),
+            range: [0.0, 1.0],
+            needed: [0.0, 1.0],
+            radius: 2.0,
+            stored: Some(Box::new(Surface::BSpline(bspline_surface()))),
+        };
+        let (text, warnings) = write(&one_face(blend, line()));
+        assert_eq!(faces_written(&text), 1, "{text}");
+        assert!(text.contains("B_SPLINE_SURFACE_WITH_KNOTS("), "{text}");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("stored approximation") && warnings[0].contains("face 0"), "{warnings:?}");
+    }
+
+    #[test]
+    fn every_expressible_curve_kind_is_written_without_a_warning() {
+        let circle = Curve::Ellipse { center: [0.0; 3], normal: [0.0, 0.0, 1.0], major_dir: [1.0, 0.0, 0.0], major: 5.0, minor: 5.0 };
+        let ellipse = Curve::Ellipse { center: [0.0; 3], normal: [0.0, 0.0, 1.0], major_dir: [1.0, 0.0, 0.0], major: 5.0, minor: 2.0 };
+        let cubic = Curve::BSpline(BSplineCurve {
+            degree: 3,
+            knots: vec![0.0, 1.0],
+            mults: vec![4, 4],
+            poles: vec![[0.0; 3], [1.0, 0.0, 0.0], [2.0, 1.0, 0.0], [3.0, 0.0, 0.0]],
+            weights: None,
+            periodic: false,
+        });
+        let rational = Curve::BSpline(BSplineCurve {
+            degree: 2,
+            knots: vec![0.0, 1.0],
+            mults: vec![3, 3],
+            poles: vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+            weights: Some(vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0]),
+            periodic: false,
+        });
+        let samples = [0.0, 0.25, 0.5, 0.75, 1.0];
+        let interpolated = Curve::Interpolated { params: samples.to_vec(), points: samples.iter().map(|&t| [t, t * t, 0.0]).collect() };
+        let on_plane = Curve::OnSurface {
+            surface: Box::new(plane()),
+            pcurve: BSplineCurve2d { degree: 1, knots: vec![0.0, 1.0], mults: vec![2, 2], poles: vec![[0.0, 0.0], [1.0, 1.0]], weights: None },
+        };
+        let table: [(Curve, &str); 5] = [
+            (line(), "LINE("),
+            (circle, "CIRCLE("),
+            (ellipse, "ELLIPSE("),
+            (cubic, "B_SPLINE_CURVE_WITH_KNOTS("),
+            (rational, "RATIONAL_B_SPLINE_CURVE(("),
+        ];
+        for (curve, entity) in table {
+            let (text, warnings) = write(&one_face(plane(), curve));
+            assert!(warnings.is_empty(), "{entity}: {warnings:?}");
+            assert!(text.contains(entity), "{entity} missing:\n{text}");
+        }
+        for (curve, why) in [(interpolated, "interpolated"), (on_plane, "on a plane")] {
+            let (text, warnings) = write(&one_face(plane(), curve));
+            assert!(warnings.is_empty(), "{why}: {warnings:?}");
+            assert_eq!(faces_written(&text), 1, "{why}:\n{text}");
+            assert!(text.contains("B_SPLINE_CURVE_WITH_KNOTS("), "{why}:\n{text}");
+        }
+    }
+
+    #[test]
+    fn an_interpolated_curve_is_the_models_own_lagrange_polynomial() {
+        let samples: Vec<f64> = (0..=6).map(|k| f64::from(k) / 6.0).collect();
+        let points: Vec<P3> = samples.iter().map(|&t| [t, (t * 3.0).sin(), 0.0]).collect();
+        let curve = interpolated_bspline(&samples, &points).expect("six spans convert exactly");
+        assert_eq!(curve.degree, 3);
+        assert_eq!(curve.poles.len(), 3 * 6 + 1);
+        assert!(curve.is_valid());
+        let model = Curve::Interpolated { params: samples.clone(), points: points.clone() };
+        for k in 0..=600 {
+            let t = f64::from(k) / 600.0;
+            assert!(norm(sub(curve.eval(t), model.eval(t))) < 1e-12, "t {t}");
+        }
+        // Below four points the model interpolates linearly, and so does the B-spline.
+        let line = interpolated_bspline(&[0.0, 1.0, 2.0], &[[0.0; 3], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]).expect("linear");
+        assert_eq!(line.degree, 1);
+        assert_eq!(line.mults.iter().sum::<usize>(), line.poles.len() + line.degree + 1, "multiplicities sum to poles + degree + 1");
+        assert!(line.is_valid());
+        // Two points are a single linear span.
+        let span = interpolated_bspline(&[0.0, 1.0], &[[0.0; 3], [1.0, 0.0, 0.0]]).expect("one span");
+        assert_eq!((span.degree, span.mults.clone()), (1, vec![2, 2]));
+        assert!(span.is_valid());
+    }
+
+    #[test]
+    fn a_malformed_interpolation_is_refused_rather_than_written() {
+        assert!(interpolated_bspline(&[0.0, 2.0, 1.0, 3.0], &[[0.0; 3]; 4]).is_err());
+        assert!(interpolated_bspline(&[0.0, 1.0], &[[0.0; 3]; 3]).is_err());
+        assert!(interpolated_bspline(&[0.0], &[[0.0; 3]]).is_err());
+        let (text, warnings) = write(&one_face(plane(), Curve::Interpolated { params: vec![0.0, 2.0, 1.0, 3.0], points: vec![[0.0; 3]; 4] }));
+        assert_eq!(faces_written(&text), 0, "{text}");
+        assert_eq!(warnings.iter().filter(|w| w.contains("edge 0 is not written")).count(), 1, "{warnings:?}");
+    }
+
+    #[test]
+    fn every_refused_curve_kind_leaves_its_face_out_and_names_the_kind() {
+        let helix = Curve::Helix(super::super::brep::Helix {
+            center: [0.0; 3],
+            major: [10.0, 0.0, 0.0],
+            minor: [0.0, 10.0, 0.0],
+            pitch: [0.0, 0.0, 2.0],
+            scale: 1.0,
+            growth: 0.0,
+            range: [0.0, std::f64::consts::TAU],
+            spans: 12,
+        });
+        let on_cylinder = Curve::OnSurface {
+            surface: Box::new(Surface::Cone { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], ref_dir: [1.0, 0.0, 0.0], radius: 5.0, half_angle: 0.0 }),
+            pcurve: BSplineCurve2d { degree: 1, knots: vec![0.0, 1.0], mults: vec![2, 2], poles: vec![[0.0, 0.0], [1.0, 1.0]], weights: None },
+        };
+        let unknown = Curve::Unknown("a curve the file did not describe".into());
+        let table: [(Curve, &str); 3] = [(helix, "helix"), (on_cylinder, "cylinder"), (unknown, "unknown")];
+        for (curve, kind) in table {
+            let (text, warnings) = write(&one_face(plane(), curve));
+            assert_eq!(faces_written(&text), 0, "{kind} wrote a face:\n{text}");
+            let naming: Vec<&String> = warnings.iter().filter(|w| w.contains(kind)).collect();
+            assert_eq!(naming.len(), 1, "{kind}: {warnings:?}");
+            assert!(naming[0].contains("edge 0 is not written"), "{kind}: {warnings:?}");
+            // One line for the edge, one for the face that uses it, and the two summaries: the
+            // body lost a face, and no face could be written at all.
+            assert_eq!(warnings.len(), 4, "{kind}: {warnings:?}");
+            assert_eq!(warnings.iter().filter(|w| w.contains("face 0 is left out")).count(), 1, "{kind}: {warnings:?}");
+        }
+    }
+
+    #[test]
+    fn a_face_keeps_its_side_on_every_surface() {
+        // STEP's natural normal is the model's on every surface, a surface of revolution
+        // included (STEP's `u` is the angle there too), so `same_sense` is exactly the face's
+        // own side and no surface turns a face over.
+        let revolution = || Surface::Revolution { curve: line(), origin: [0.0; 3], axis: [0.0, 0.0, 1.0] };
+        assert_eq!(same_senses(&write(&one_face(revolution(), line())).0), vec![true]);
+        let mut reversed = one_face(revolution(), line());
+        reversed.faces[0].reversed = true;
+        assert_eq!(same_senses(&write(&reversed).0), vec![false]);
+        // A plane's normal is the model's, so a face keeps its side.
+        assert_eq!(same_senses(&write(&one_face(plane(), line())).0), vec![true]);
+    }
+
+    /// Each `ADVANCED_FACE`'s `same_sense`, in file order.
+    fn same_senses(text: &str) -> Vec<bool> {
+        text.lines().filter(|line| line.contains("=ADVANCED_FACE(")).map(|line| line.ends_with(",.T.);")).collect()
+    }
+
+    #[test]
+    fn a_point_loop_is_a_vertex_loop() {
+        let mut body = one_face(Surface::Sphere { center: [0.0; 3], axis: [0.0, 0.0, 1.0], ref_dir: [1.0, 0.0, 0.0], radius: 5.0 }, line());
+        body.faces[0].loops.clear();
+        body.faces[0].point_loops = vec![0];
+        let (text, warnings) = write(&body);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(text.contains("VERTEX_LOOP("), "{text}");
+        assert!(text.contains("FACE_OUTER_BOUND("), "{text}");
+    }
+
+    #[test]
+    fn a_scaled_placement_scales_the_geometry_and_a_mirror_is_refused() {
+        let mut body = cube();
+        body.transform = Some(Transform { m: [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 2.0]], t: [0.0; 3] });
+        let (text, warnings) = write(&body);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(text.contains("(20.0,20.0,20.0)") || text.contains("(20.0,20.0,0.0)"), "{text}");
+        assert!(text.contains("MANIFOLD_SOLID_BREP("));
+        let mut mirrored = cube();
+        mirrored.transform = Some(Transform { m: [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], t: [0.0; 3] });
+        let (text, warnings) = write(&mirrored);
+        assert!(!text.contains("MANIFOLD_SOLID_BREP("), "{text}");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("mirrors"), "{warnings:?}");
+        let mut sheared = cube();
+        sheared.transform = Some(Transform { m: [[1.0, 0.0, 0.0], [0.5, 1.0, 0.0], [0.0, 0.0, 1.0]], t: [0.0; 3] });
+        let (_, warnings) = write(&sheared);
+        assert!(warnings[0].contains("one rotation and one scale"), "{warnings:?}");
+    }
+
+    #[test]
+    fn no_pcurve_is_written_anywhere() {
+        let mut body = one_face(
+            Surface::BSpline(bspline_surface()),
+            Curve::BSpline(BSplineCurve {
+                degree: 1,
+                knots: vec![0.0, 1.0],
+                mults: vec![2, 2],
+                poles: vec![[0.0; 3], [1.0, 0.0, 0.0]],
+                weights: None,
+                periodic: false,
+            }),
+        );
+        body.faces[0].reversed = false;
+        let (text, _) = write(&body);
+        assert!(!text.contains("PCURVE"));
+        assert!(!text.contains("DEFINITIONAL_REPRESENTATION"));
+        assert!(!write(&one_face(Surface::BSpline(bspline_surface()), line())).0.contains("PCURVE"));
+    }
+
+    #[test]
+    fn numbers_round_trip_through_their_written_form() {
+        for value in [0.0, -0.0, 1.0, 0.1, -2.5e-9, 1.0e-7, 1.0e300, 123_456.789, std::f64::consts::PI] {
+            let text = real(value);
+            assert!(text.contains('.'), "{value}: {text}");
+            // What the reader's lexer does with it: `.E` becomes `.0E`, a trailing `.` gets a `0`.
+            let fixed = text.replace(".E", ".0E");
+            let fixed = if fixed.ends_with('.') { format!("{fixed}0") } else { fixed };
+            let parsed: f64 = fixed.parse().expect("a Part 21 real parses back");
+            assert_eq!(parsed.to_bits(), value.to_bits(), "{value} written as {text}");
+        }
+        assert_eq!(real(10.0), "10.0");
+        assert_eq!(real(1.0e-7), "1.E-7");
+        assert_eq!(real(f64::INFINITY), "0.");
+        assert_eq!(real(f64::NAN), "0.");
+    }
+
+    #[test]
+    fn strings_are_escaped_and_names_reach_the_product() {
+        assert_eq!(string("a'b"), "'a''b'");
+        assert_eq!(string("a\\b"), "'a\\\\b'");
+        assert!(string("Ø").starts_with("'\\X2\\"));
+        let (text, warnings) = write_named(&cube(), "Bracket 'A'");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(text.contains("PRODUCT('Bracket ''A''','Bracket ''A'''"), "{text}");
+        assert!(text.contains("MANIFOLD_SOLID_BREP('Bracket ''A'''"), "{text}");
+    }
+
+    fn write_named(body: &Body, name: &str) -> (String, Vec<String>) {
+        bodies_to_step(&[(name, body)], "part.step").expect("a body writes")
+    }
+
+    #[test]
+    fn an_empty_body_list_is_an_error() {
+        assert!(bodies_to_step(&[], "part.step").is_err());
+    }
+
+    #[test]
+    fn a_body_whose_faces_are_all_left_out_is_reported_not_written() {
+        let body = one_face(Surface::Unknown("unread".into()), line());
+        let (text, warnings) = write(&body);
+        assert!(!text.contains("MANIFOLD_SOLID_BREP("));
+        assert!(!text.contains("SHELL_BASED_SURFACE_MODEL("));
+        assert!(!text.contains("PRODUCT("), "a body with no geometry needs no product:\n{text}");
+        assert!(warnings.iter().any(|w| w.contains("no face could be written")), "{warnings:?}");
+    }
+
+    #[test]
+    fn two_bodies_get_two_products_and_two_solids() {
+        let cube = cube();
+        let text = bodies_to_step(&[("A", &cube), ("B", &cube)], "two.step").expect("two bodies write").0;
+        assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 2, "{text}");
+        assert_eq!(text.matches("PRODUCT(").count(), 2, "{text}");
+        assert!(text.contains("PRODUCT('A','A'") && text.contains("PRODUCT('B','B'"), "{text}");
+        // The second body reuses the first one's geometry instead of writing it again.
+        assert_eq!(text.matches("CARTESIAN_POINT('',(10.0,10.0,10.0))").count(), 1, "{text}");
+    }
+}
