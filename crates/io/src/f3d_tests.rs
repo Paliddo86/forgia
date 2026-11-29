@@ -186,3 +186,51 @@ fn bytes_that_are_not_an_archive_are_an_error() {
     let error = f3d_bodies(&empty, "nobody.f3d").expect_err("no body blob is not a body");
     assert!(error.contains("no solid bodies"), "{error}");
 }
+
+#[test]
+#[ignore = "reads a real .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn a_real_file_reads_as_bodies_and_measures() {
+    // Files from Fusion vary more than any synthetic fixture can, so a real one is read on demand:
+    // `SOLIDCRAFT_F3D=part.f3d cargo test -p solidcraft-io -- --ignored a_real_file`.
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { panic!("set SOLIDCRAFT_F3D to a .f3d file") };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    println!("\n=== {path} ({} bytes) ===", bytes.len());
+
+    let read = f3d_bodies(&bytes, &path).expect("the file reads as bodies");
+    println!("bodies: {}", read.bodies.len());
+    println!("system: {:?}", read.system);
+    for body in &read.bodies {
+        println!(
+            "  {:20} faces={:4} edges={:5} verts={:5} warnings={}",
+            body.name,
+            body.body.face_count(),
+            body.body.edges.len(),
+            body.body.vertices.len(),
+            body.warnings.len()
+        );
+        for warning in &body.warnings {
+            println!("      - {warning}");
+        }
+    }
+    for warning in &read.warnings {
+        println!("  file: {warning}");
+    }
+
+    let (text, warnings) = f3d_to_step(&bytes, &path).expect("restated as STEP");
+    println!("step text: {} bytes, {} warning(s)", text.len(), warnings.len());
+    for warning in &warnings {
+        println!("  {warning}");
+    }
+
+    let feature = crate::step_import_feature_named(text.as_bytes(), "real.step", StepNames::default()).expect("the STEP reads");
+    println!("imported bodies: {}", feature.import.bodies.len());
+    for body in &feature.import.bodies {
+        match measure(&body.body) {
+            Ok(m) => println!("  {:20} volume={} mm³ area={} mm² closed={}", body.name, m.volume, m.area, body.closed),
+            Err(e) => println!("  {:20} does not measure: {e:?}", body.name),
+        }
+    }
+    for warning in &feature.warnings {
+        println!("  import: {warning}");
+    }
+}

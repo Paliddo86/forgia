@@ -605,7 +605,7 @@ impl<'a> BodyWriter<'a> {
                     return Err("a rational B-spline curve whose weights do not match its control points".into());
                 }
                 self.w.shared(format!(
-                    "(BOUNDED_CURVE()B_SPLINE_CURVE({common})B_SPLINE_CURVE_WITH_KNOTS({mults},{knots},.UNSPECIFIED.)CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE(({}))REPRESENTATION_ITEM(''))",
+                    "(BOUNDED_CURVE()B_SPLINE_CURVE({common})B_SPLINE_CURVE_WITH_KNOTS({mults},{knots},.UNSPECIFIED.)CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE({})REPRESENTATION_ITEM(''))",
                     reals(weights)
                 ))
             }
@@ -634,7 +634,7 @@ impl<'a> BodyWriter<'a> {
                 if !row.iter().all(|x| x.is_finite()) {
                     return Err("a rational B-spline surface with a weight that is not a number".into());
                 }
-                weight_rows.push(format!("({})", reals(row)));
+                weight_rows.push(reals(row));
             }
         }
         let (u_degree, v_degree) = (bspline.u_degree, bspline.v_degree);
@@ -821,12 +821,15 @@ fn refs(ids: &[u64]) -> String {
     refs_of(ids.iter().map(|id| format!("#{id}")))
 }
 
+/// A STEP list of reals, parentheses included: `(0.,1.,2.)`. Part 21 asks for the parentheses, and
+/// the reader refuses a bare run of numbers where it expects a list.
 fn reals(values: &[f64]) -> String {
-    refs_of(values.iter().map(|x| real(*x)))
+    format!("({})", refs_of(values.iter().map(|x| real(*x))))
 }
 
+/// A STEP list of integers, parentheses included: `(2,1,2)`.
 fn ints(values: &[usize]) -> String {
-    refs_of(values.iter().map(|x| x.to_string()))
+    format!("({})", refs_of(values.iter().map(|x| x.to_string())))
 }
 
 fn refs_of(items: impl Iterator<Item = String>) -> String {
@@ -1022,7 +1025,7 @@ mod tests {
             (extrusion, "SURFACE_OF_LINEAR_EXTRUSION("),
         ];
         for (surface, entity) in table {
-            let (text, warnings) = write(&one_face(surface, line()));
+            let (text, warnings) = write(&one_face(surface.clone(), line()));
             assert!(warnings.is_empty(), "{entity}: {warnings:?}");
             assert_eq!(faces_written(&text), 1, "{entity}:\n{text}");
             assert!(text.contains(entity), "{entity} missing:\n{text}");
@@ -1267,6 +1270,17 @@ mod tests {
         assert!(!text.contains("PCURVE"));
         assert!(!text.contains("DEFINITIONAL_REPRESENTATION"));
         assert!(!write(&one_face(Surface::BSpline(bspline_surface()), line())).0.contains("PCURVE"));
+    }
+
+    #[test]
+    fn knot_multiplicities_and_knots_are_written_as_part_21_lists() {
+        // A bare `2,1,2` is a single number to the reader, which then reports a B-spline with no
+        // multiplicities and leaves every such face out of the body.
+        assert_eq!(ints(&[2, 1, 2]), "(2,1,2)");
+        assert_eq!(ints(&[4, 3, 4]), "(4,3,4)");
+        let knots = reals(&[0.0, 1.0, 2.0]);
+        assert!(knots.starts_with("(0.") && knots.ends_with(')'), "{knots}");
+        assert_eq!(knots.matches(',').count(), 2, "{knots}");
     }
 
     #[test]
