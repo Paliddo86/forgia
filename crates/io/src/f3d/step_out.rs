@@ -38,11 +38,12 @@ use super::brep::{BSplineCurve, BSplineSurface, Body, Curve, P3, Surface, Transf
 
 /// The bodies as one STEP file, and what of them could not be written.
 ///
-/// `bodies` is `(name, body)` per body: the name becomes the body's `PRODUCT`,
-/// `MANIFOLD_SOLID_BREP` (or `SHELL_BASED_SURFACE_MODEL`) and shape representation name, so the
-/// reader names the imported body after it. `title` names the file in the header. Coordinates
-/// are millimetres and the file says so (`SI_UNIT(.MILLI.,.METRE.)`); each body's
-/// [`Transform`] is baked into its geometry, since STEP has one coordinate space per shape.
+/// `bodies` is `(name, body)` per body: the name becomes the body's `MANIFOLD_SOLID_BREP` (or
+/// `SHELL_BASED_SURFACE_MODEL`) label, which is the name the reader gives the imported body. The
+/// file is **one** product ([`write_product`]), named after its only body, or after `title` when
+/// it holds several. `title` also names the file in the header. Coordinates are millimetres and
+/// the file says so (`SI_UNIT(.MILLI.,.METRE.)`); each body's [`Transform`] is baked into its
+/// geometry, since STEP has one coordinate space per shape.
 ///
 /// The warnings are one line each: per edge that has no exact STEP curve, per face that is left
 /// out and why, and a summary per body that lost faces or could not be written at all.
@@ -53,6 +54,8 @@ pub fn bodies_to_step(bodies: &[(&str, &Body)], title: &str) -> Result<(String, 
     let mut w = StepWriter::default();
     let contexts = write_context(&mut w);
     let mut warnings: Vec<String> = Vec::new();
+    // The bodies written, in file order: their name, their item, and whether it is a solid.
+    let mut written: Vec<(String, u64, bool)> = Vec::new();
     for (index, (name, body)) in bodies.iter().enumerate() {
         let name = if name.trim().is_empty() { format!("body {}", index + 1) } else { (*name).to_string() };
         let place = match body.transform {
@@ -74,7 +77,18 @@ pub fn bodies_to_step(bodies: &[(&str, &Body)], title: &str) -> Result<(String, 
                 None => continue,
             }
         };
-        write_product(&mut w, &name, solid, closed, &contexts);
+        written.push((name, solid, closed));
+    }
+    // One product for the whole file, written after every body it holds.
+    if !written.is_empty() {
+        let name = match written.as_slice() {
+            [(only, _, _)] => only.clone(),
+            _ if !title.trim().is_empty() => title.trim().to_string(),
+            _ => "Part".to_string(),
+        };
+        let items: Vec<u64> = written.iter().map(|(_, item, _)| *item).collect();
+        let all_closed = written.iter().all(|(_, _, closed)| *closed);
+        write_product(&mut w, &name, &items, all_closed, &contexts);
     }
     Ok((w.file(title), warnings))
 }
@@ -201,16 +215,26 @@ fn write_context(w: &mut StepWriter) -> Contexts {
     Contexts { geometry, product, definition }
 }
 
-/// One body's product structure: a `PRODUCT` of its name, and the shape representation that
-/// holds the one solid or surface model written for it.
-fn write_product(w: &mut StepWriter, name: &str, item: u64, closed: bool, contexts: &Contexts) {
+/// The file's one product structure: a `PRODUCT` of its name, and the one shape representation
+/// that lists every body's `MANIFOLD_SOLID_BREP` or `SHELL_BASED_SURFACE_MODEL`.
+///
+/// One product per file, not one per body: a STEP file's products are the parts an assembly places
+/// (it ties them with `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, which this file has none of), so a
+/// `PRODUCT` per body reads as an assembly. The engine makes one component per product below the
+/// root and holds them together with rigid joints (`crates/engine/src/cmd/file_import.rs:1-7`), so
+/// a part of fifteen bodies would arrive as fifteen components. The bodies keep their own names
+/// through their brep labels (`MANIFOLD_SOLID_BREP('Bracket',…)`), which the reader prefers to the
+/// product name (`crates/kernel/src/step_in/mod.rs:56`).
+fn write_product(w: &mut StepWriter, name: &str, items: &[u64], closed: bool, contexts: &Contexts) {
     let text = string(name);
     let product = w.fresh(format!("PRODUCT({text},{text},'',(#{product}))", product = contexts.product));
     let formation = w.fresh(format!("PRODUCT_DEFINITION_FORMATION('','',#{product})"));
     let definition = w.fresh(format!("PRODUCT_DEFINITION('design','',#{formation},#{context})", context = contexts.definition));
     let shape = w.fresh(format!("PRODUCT_DEFINITION_SHAPE('','',#{definition})"));
+    // A representation may list solids and surface models alike, but its entity names the kind the
+    // file holds: every body a solid, or one of them a surface model (a body that lost a face).
     let kind = if closed { "ADVANCED_BREP_SHAPE_REPRESENTATION" } else { "MANIFOLD_SURFACE_SHAPE_REPRESENTATION" };
-    let representation = w.fresh(format!("{kind}({text},(#{item}),#{context})", context = contexts.geometry));
+    let representation = w.fresh(format!("{kind}({text},({}),#{context})", refs(items), context = contexts.geometry));
     w.fresh(format!("SHAPE_DEFINITION_REPRESENTATION(#{shape},#{representation})"));
 }
 
@@ -220,6 +244,41 @@ struct Emitted {
     id: u64,
     /// A note for the face's warning: the surface is the file's stored approximation, not exact.
     note: Option<String>,
+}
+
+/// The loop a face's file calls its outer one: the one whose vertices span the largest 3D
+/// bounding-box diagonal, and the first loop when two measure the same.
+///
+/// The neutral model ([`super::brep`]) records no "outer" flag and neither does the ASM format, so
+/// no loop of a face is known to be its outer boundary. STEP's `FACE_OUTER_BOUND` is nevertheless
+/// needed: for a face whose loops have a computable (u, v) area the reader re-derives the outer
+/// loop itself, but a B-spline face has no such area and the reader trusts this marker there. The
+/// diagonal is a heuristic for exactly those faces — it holds while the outer loop is the widest
+/// one, and a hole stretching further than the boundary it lies in would mark it wrong. Nesting,
+/// which would settle that, is not in the neutral model yet. The first loop wins a tie, so the same
+/// body always writes the same text.
+fn outer_loop(body: &Body, face: usize) -> Option<usize> {
+    let mut widest: Option<(usize, f64)> = None;
+    for (index, lp) in body.faces.get(face)?.loops.iter().enumerate() {
+        let (mut low, mut high) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for coedge in lp {
+            let Some(edge) = body.edges.get(coedge.edge) else { continue };
+            for vertex in edge.vertices {
+                let Some(vertex) = body.vertices.get(vertex) else { continue };
+                for k in 0..3 {
+                    low[k] = low[k].min(vertex.point[k]);
+                    high[k] = high[k].max(vertex.point[k]);
+                }
+            }
+        }
+        // A loop with no placed vertex at all spans nothing, so it never wins.
+        let diagonal = norm(sub(high, low));
+        let diagonal = if diagonal.is_finite() { diagonal } else { 0.0 };
+        if widest.is_none_or(|(_, span)| diagonal > span) {
+            widest = Some((index, diagonal));
+        }
+    }
+    widest.map(|(index, _)| index)
 }
 
 /// A body as STEP topology: shells of faces, and the solid or surface model that holds them.
@@ -342,6 +401,9 @@ impl<'a> BodyWriter<'a> {
         // is the winding STEP asks of the file's loop, so a loop is written exactly as it is and
         // only `same_sense` says which side of the surface the material is on.
         let reverse = face.reversed != step_flips(surface);
+        // Which loop the file calls the outer one: the model records no such flag, so it is ranked
+        // here (see [`outer_loop`]).
+        let outer = outer_loop(body, index);
         let mut bounds: Vec<u64> = Vec::with_capacity(face.loops.len() + face.point_loops.len());
         for (loop_index, lp) in face.loops.iter().enumerate() {
             if lp.is_empty() {
@@ -354,7 +416,7 @@ impl<'a> BodyWriter<'a> {
                 uses.push(self.w.fresh(format!("ORIENTED_EDGE('',*,*,#{edge},{})", flag(coedge.forward))));
             }
             let edges = self.w.fresh(format!("EDGE_LOOP('',({}))", refs(&uses)));
-            let kind = if loop_index == 0 { "FACE_OUTER_BOUND" } else { "FACE_BOUND" };
+            let kind = if Some(loop_index) == outer { "FACE_OUTER_BOUND" } else { "FACE_BOUND" };
             bounds.push(self.w.fresh(format!("{kind}('',#{edges},.T.)")));
         }
         for (loop_index, vertex) in face.point_loops.iter().enumerate() {
@@ -847,6 +909,7 @@ fn refs_of(items: impl Iterator<Item = String>) -> String {
 mod tests {
     use super::super::brep::{BSplineCurve, BSplineCurve2d, BlendSupport, Coedge, Edge, Face, Lump, Shell, Vertex};
     use super::*;
+    use solidcraft_kernel::measure;
 
     /// The box `[0, 10]^3`: six planes, twelve shared lines, eight vertices, every edge used once
     /// each way, so it is a closed solid.
@@ -937,6 +1000,11 @@ mod tests {
 
     fn write(body: &Body) -> (String, Vec<String>) {
         bodies_to_step(&[("Part", body)], "part.step").expect("a body writes")
+    }
+
+    /// `a` against `b`, relatively.
+    fn rel(a: f64, b: f64) -> f64 {
+        (a - b).abs() / b.abs().max(1e-9)
     }
 
     fn faces_written(text: &str) -> usize {
@@ -1232,6 +1300,58 @@ mod tests {
         assert!(text.contains("FACE_OUTER_BOUND("), "{text}");
     }
 
+    /// A body of one plane face with two loops, in the order the model holds them: a `[0, 1]²`
+    /// square, then a `[-5, 10]²` one four times as wide.
+    fn a_face_with_two_loops() -> Body {
+        let small = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
+        let large = [[-5.0, -5.0, 0.0], [10.0, -5.0, 0.0], [10.0, 10.0, 0.0], [-5.0, 10.0, 0.0]];
+        let corners: Vec<P3> = small.into_iter().chain(large).collect();
+        let mut edges: Vec<Edge> = Vec::new();
+        let mut curves: Vec<Curve> = Vec::new();
+        let mut loops = Vec::new();
+        for base in [0usize, 4] {
+            let mut lp = Vec::new();
+            for k in 0..4 {
+                let (start, end) = (base + k, base + (k + 1) % 4);
+                let direction = sub(corners[end], corners[start]);
+                edges.push(Edge { curve: curves.len(), t: [0.0, norm(direction)], vertices: [start, end], tolerance: 0.0 });
+                curves.push(Curve::Line { origin: corners[start], dir: normalize(direction) });
+                lp.push(Coedge { edge: edges.len() - 1, forward: true });
+            }
+            loops.push(lp);
+        }
+        Body {
+            lumps: vec![Lump { shells: vec![Shell { faces: vec![0], wire_edges: Vec::new() }] }],
+            faces: vec![Face { surface: 0, reversed: false, double_sided: false, loops, point_loops: Vec::new() }],
+            edges,
+            vertices: corners.into_iter().map(|point| Vertex { point, tolerance: 0.0 }).collect(),
+            curves,
+            surfaces: vec![plane()],
+            transform: None,
+        }
+    }
+
+    #[test]
+    fn a_faces_widest_loop_is_the_one_it_calls_its_outer_bound() {
+        // The model records no outer loop and the ASM format has none either, so the writer ranks
+        // them: here the second is the larger, and it is the one the file must call the outer one
+        // (the reader cannot re-derive that on a B-spline face).
+        let mut body = a_face_with_two_loops();
+        assert_eq!(outer_loop(&body, 0), Some(1));
+        let (text, warnings) = write(&body);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(text.matches("FACE_OUTER_BOUND(").count(), 1, "{text}");
+        assert_eq!(text.matches("FACE_BOUND(").count(), 1, "{text}");
+        // Loops are written in the model's order, so the second loop's bound comes last.
+        assert!(text.find("FACE_BOUND(") < text.find("FACE_OUTER_BOUND("), "{text}");
+        // A tie goes to the first loop, so the same body always writes the same text.
+        let small: Vec<P3> = body.vertices[..4].iter().map(|vertex| vertex.point).collect();
+        for (k, point) in small.into_iter().enumerate() {
+            body.vertices[4 + k].point = point;
+        }
+        assert_eq!(outer_loop(&body, 0), Some(0));
+    }
+
     #[test]
     fn a_scaled_placement_scales_the_geometry_and_a_mirror_is_refused() {
         let mut body = cube();
@@ -1331,13 +1451,43 @@ mod tests {
     }
 
     #[test]
-    fn two_bodies_get_two_products_and_two_solids() {
+    fn a_file_of_two_bodies_is_one_product_holding_both_solids() {
         let cube = cube();
         let text = bodies_to_step(&[("A", &cube), ("B", &cube)], "two.step").expect("two bodies write").0;
         assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 2, "{text}");
-        assert_eq!(text.matches("PRODUCT(").count(), 2, "{text}");
-        assert!(text.contains("PRODUCT('A','A'") && text.contains("PRODUCT('B','B'"), "{text}");
+        // One product, not one per body: a STEP file's products are the parts an assembly places,
+        // so a second one would make this part an assembly (the engine makes a component per
+        // product below the root, `crates/engine/src/cmd/file_import.rs:1-7`).
+        assert_eq!(text.matches("PRODUCT(").count(), 1, "{text}");
+        assert_eq!(text.matches("PRODUCT_DEFINITION(").count(), 1, "{text}");
+        assert_eq!(text.matches("SHAPE_DEFINITION_REPRESENTATION(").count(), 1, "{text}");
+        assert!(text.contains("PRODUCT('two.step','two.step'"), "several bodies: the file names the product\n{text}");
+        // The one representation lists both solids, and each keeps its own name in its label.
+        let items = text.split("ADVANCED_BREP_SHAPE_REPRESENTATION('two.step',(").nth(1).expect("one representation");
+        let items = &items[..items.find(')').expect("a closed item list")];
+        assert_eq!(items.split(',').count(), 2, "both solids in the one representation: {items}");
+        assert!(text.contains("MANIFOLD_SOLID_BREP('A'") && text.contains("MANIFOLD_SOLID_BREP('B'"), "{text}");
         // The second body reuses the first one's geometry instead of writing it again.
         assert_eq!(text.matches("CARTESIAN_POINT('',(10.0,10.0,10.0))").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn two_bodies_import_as_one_import_of_two_named_bodies() {
+        // The written text through the door the file dialog uses: one product means one part, so
+        // the import holds both bodies itself instead of placing them as components.
+        let mut moved = cube();
+        moved.transform = Some(Transform { m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], t: [50.0, 0.0, 0.0] });
+        let text = bodies_to_step(&[("Bracket", &cube()), ("Boss", &moved)], "two.step").expect("two bodies write").0;
+        let feature = crate::step_import_feature_named(text.as_bytes(), "two.step", crate::StepNames::default()).expect("the written STEP reads");
+        assert_eq!(feature.import.tree.len(), 1, "one product, so one root");
+        assert!(feature.import.tree[0].children.is_empty(), "no component below the root");
+        assert_eq!(feature.import.tree[0].bodies.len(), 2, "both bodies belong to that one product");
+        assert_eq!(feature.body_names, vec!["Bracket".to_string(), "Boss".to_string()]);
+        assert_eq!(feature.import.bodies.len(), 2, "{:?}", feature.warnings);
+        for (body, name) in feature.import.bodies.iter().zip(&feature.body_names) {
+            assert!(body.closed, "{name}: {:?}", feature.warnings);
+            let measured = measure(&body.body).expect("the body measures");
+            assert!(rel(measured.volume, 1000.0) < 1e-9, "{name}: volume {} mm³", measured.volume);
+        }
     }
 }

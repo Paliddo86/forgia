@@ -216,6 +216,55 @@ fn a_real_file_reads_as_bodies_and_measures() {
         println!("  file: {warning}");
     }
 
+    // Which loop is the outer one is not recorded in the neutral model, and the writer assumes the
+    // first; a real file tells us whether that holds.
+    for body in &read.bodies {
+        let multi: Vec<_> = body.body.faces.iter().enumerate().filter(|(_, f)| f.loops.len() > 1).collect();
+        if multi.is_empty() {
+            continue;
+        }
+        println!("  {} faces with more than one loop:", body.name);
+        for (index, face) in multi {
+            let kind = body.body.surfaces.get(face.surface).map_or("?", |s| s.kind());
+            let mut spans = Vec::new();
+            for lp in &face.loops {
+                let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+                let mut n = 0;
+                for co in lp {
+                    let Some(edge) = body.body.edges.get(co.edge) else { continue };
+                    for v in edge.vertices {
+                        if let Some(vertex) = body.body.vertices.get(v) {
+                            n += 1;
+                            for k in 0..3 {
+                                lo[k] = lo[k].min(vertex.point[k]);
+                                hi[k] = hi[k].max(vertex.point[k]);
+                            }
+                        }
+                    }
+                }
+                let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+                spans.push(format!("{} coedges {n} verts span ({:.2},{:.2},{:.2})", lp.len(), size[0], size[1], size[2]));
+            }
+            println!("    face {index:3} {kind:10} loops={} | {}", face.loops.len(), spans.join(" || "));
+        }
+    }
+
+    // The part's real size is the one thing a synthetic fixture cannot tell us: print each closed
+    // body's bounding box so a dimension the user knows can be checked against it.
+    for body in &read.bodies {
+        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for vertex in &body.body.vertices {
+            for k in 0..3 {
+                lo[k] = lo[k].min(vertex.point[k]);
+                hi[k] = hi[k].max(vertex.point[k]);
+            }
+        }
+        if body.body.vertices.is_empty() {
+            continue;
+        }
+        println!("  {:8} bbox {:.3} x {:.3} x {:.3} mm", body.name, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+    }
+
     let (text, warnings) = f3d_to_step(&bytes, &path).expect("restated as STEP");
     println!("step text: {} bytes, {} warning(s)", text.len(), warnings.len());
     for warning in &warnings {
@@ -224,6 +273,10 @@ fn a_real_file_reads_as_bodies_and_measures() {
 
     let feature = crate::step_import_feature_named(text.as_bytes(), "real.step", StepNames::default()).expect("the STEP reads");
     println!("imported bodies: {}", feature.import.bodies.len());
+    // One product is one part: the import's root holds every body, and a component below it (what
+    // the engine makes per product, `cmd/file_import.rs:1-7`) is what would tie them with joints.
+    let below: usize = feature.import.tree.iter().map(|node| node.children.len()).sum();
+    println!("step tree: {} root(s), {below} component(s) below them", feature.import.tree.len());
     for body in &feature.import.bodies {
         match measure(&body.body) {
             Ok(m) => println!("  {:20} volume={} mm³ area={} mm² closed={}", body.name, m.volume, m.area, body.closed),
