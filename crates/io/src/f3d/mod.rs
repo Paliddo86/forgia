@@ -23,6 +23,7 @@ pub mod asm;
 pub mod brep;
 pub mod container;
 pub mod convert;
+pub mod history_states;
 pub mod ids;
 pub mod step_out;
 
@@ -34,6 +35,7 @@ use std::fmt::Write as _;
 
 use brep::Body;
 use convert::{ConvertedBody, Options};
+use history_states::BodySets;
 
 /// Largest `.f3d` file we read, as a byte count. The same ceiling the STEP path
 /// takes ([`crate::limits`]).
@@ -98,8 +100,6 @@ pub fn f3d_bodies(bytes: &[u8], file: &str) -> Result<F3dBodies, String> {
     let mut bodies = Vec::new();
     let mut seen = 0usize;
     for blob in doc.body_blobs() {
-        // Only the saved state of a body blob is a body of the design; a
-        // history blob carries the states, which the state import reads.
         let name = names
             .iter()
             .find(|reference| reference.blob.ends_with(blob.guid))
@@ -112,7 +112,7 @@ pub fn f3d_bodies(bytes: &[u8], file: &str) -> Result<F3dBodies, String> {
                 continue;
             }
         };
-        let converted = convert::convert_file(&parsed, &options);
+        let converted = blob_bodies(&parsed, blob.history, blob.entry, file, &options, &mut warnings);
         if converted.is_empty() {
             warnings.push(format!("{file}: {}: no solid body in this blob", blob.entry));
             continue;
@@ -136,6 +136,54 @@ pub fn f3d_bodies(bytes: &[u8], file: &str) -> Result<F3dBodies, String> {
         ));
     }
     Ok(F3dBodies { bodies, warnings, system })
+}
+
+/// The bodies one body blob contributes, with what was left out of them in `warnings`.
+///
+/// A plain `.smb` blob holds the saved state of each body, one record each
+/// ([`convert::convert_file`]). A `.smbh` blob holds the bodies as the store
+/// kept them *and* the operations that changed them, so only the state the
+/// design ended in is a body of the design: the current state's bodies, which
+/// [`history_states::body_sets`] tells without converting every state whole.
+/// The bodies that only the older states hold are named in `warnings`, never
+/// imported silently.
+fn blob_bodies(
+    parsed: &asm::file::AsmFile,
+    history: bool,
+    entry: &str,
+    file: &str,
+    options: &Options,
+    warnings: &mut Vec<String>,
+) -> Vec<ConvertedBody> {
+    if !history {
+        return convert::convert_file(parsed, options);
+    }
+    let history = match asm::history::History::parse(parsed) {
+        Ok(Some(history)) => history,
+        Ok(None) => {
+            warnings
+                .push(format!("{file}: {entry}: the blob is named as carrying a history but has none, so every body record it holds is imported"));
+            return convert::convert_file(parsed, options);
+        }
+        Err(e) => {
+            warnings.push(format!("{file}: {entry}: the history is not readable ({e}), so every body record the blob holds is imported"));
+            return convert::convert_file(parsed, options);
+        }
+    };
+    let records: Vec<usize> = convert::body_records(parsed).into_iter().filter(|(_, top)| *top).map(|(record, _)| record).collect();
+    let BodySets { bodies: distinct, newest_first, .. } = history_states::body_sets(parsed, &history, &records, options, None);
+    let Some((_, newest)) = newest_first.first() else {
+        return Vec::new();
+    };
+    let older_only = distinct.len().saturating_sub(newest.len());
+    if older_only > 0 {
+        warnings.push(format!(
+            "{file}: {entry}: {older_only} body(s) hold only this blob's older history states and are not imported; only the state the design ended in is"
+        ));
+    }
+    // The current state: no operation undone, so the view has nothing to say.
+    let view = history.view(0);
+    newest.iter().filter_map(|&d| distinct.get(d)).map(|at| convert::convert_body_at(parsed, at.record, options, Some(&view))).collect()
 }
 
 /// The file restated as STEP text our reader accepts, with what was left out.

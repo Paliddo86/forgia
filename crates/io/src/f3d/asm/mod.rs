@@ -5,6 +5,7 @@
 
 pub mod file;
 pub mod geom;
+pub mod history;
 
 #[cfg(test)]
 #[path = "testdata.rs"]

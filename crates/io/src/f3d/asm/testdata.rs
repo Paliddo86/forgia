@@ -542,8 +542,10 @@ pub fn history_blob(states: &[Vec<HistoryBody>]) -> Vec<u8> {
 
     let mut w = Writer::with_units(1 + n as i32, 2, UNITS);
     w.record("asmheader").ptr(-1).int(-1).str("231.6.3.65535").end();
+    // A body's pointer to its lump (place 2) and its parts' every other place.
     for i in 0..n {
-        write_box_body(&mut w, &|_| body_record(i) as i32);
+        let refer = |place: usize| if place == 1 { body_record(i) as i32 } else { (parts_base(i) + place - 2) as i32 };
+        write_box_body(&mut w, &refer);
     }
     for (i, id) in ids.iter().enumerate() {
         // A body's live records hold the newest version of it.

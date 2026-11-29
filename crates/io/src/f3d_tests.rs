@@ -8,8 +8,10 @@
 use solidcraft_kernel::{measure, step_import_shared, step_orientation_errors};
 
 use super::asm::testdata::{
-    UNITS, blend_without_stored_blob, cone_blob, cube_blob, cylinder_blob, revolution_blob, sphere_blob, torus_blob, truncated,
+    UNITS, blend_without_stored_blob, cone_blob, cube_blob, cylinder_blob, history_blob, revolution_blob, sphere_blob, torus_blob, truncated,
+    worked_example_states,
 };
+use super::brep::Body;
 use super::{f3d_bodies, f3d_to_step, is_f3d_path};
 use crate::StepNames;
 use crate::safe_zip;
@@ -26,6 +28,34 @@ fn rel(a: f64, b: f64) -> f64 {
 fn f3d_with_blob(guid: &str, blob: &[u8]) -> Vec<u8> {
     let entry = format!("{ASSET}/Breps.BlobParts/BREP.{guid}.smb");
     safe_zip::write(&[(entry.as_str(), blob)]).expect("deflating one body blob")
+}
+
+/// The same for a history blob: `BREP.<guid>.smbh`.
+fn f3d_with_history_blob(guid: &str, blob: &[u8]) -> Vec<u8> {
+    let entry = format!("{ASSET}/Breps.BlobParts/BREP.{guid}.smbh");
+    safe_zip::write(&[(entry.as_str(), blob)]).expect("deflating one history blob")
+}
+
+/// The bounding box of a body, as its size along x, y and z.
+fn size(body: &Body) -> [f64; 3] {
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    for vertex in &body.vertices {
+        for k in 0..3 {
+            lo[k] = lo[k].min(vertex.point[k]);
+            hi[k] = hi[k].max(vertex.point[k]);
+        }
+    }
+    [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]
+}
+
+/// The height of the `(10, 10, ·)` corner of a [`history_blob`] body: the vertex farthest along
+/// `x + y`. The history fixtures move that one corner, its bounding box staying 10 units tall.
+fn corner_z(body: &Body) -> f64 {
+    body.vertices
+        .iter()
+        .map(|vertex| (vertex.point[0] + vertex.point[1], vertex.point[2]))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(f64::NAN, |(_, z)| z)
 }
 
 /// The STEP text of a single-blob `.f3d`, with what the import left out.
@@ -159,6 +189,56 @@ fn a_blend_without_its_stored_approximation_loses_its_face_and_says_so() {
 }
 
 #[test]
+fn a_history_blob_gives_the_bodies_of_the_state_the_design_ended_in() {
+    // The worked example of the plan (§3): A, B and C over four states, state 3 having moved A's
+    // corner from 10 to 9 units. The blob's `body` records are the state after the last operation,
+    // which is what a history blob must contribute: A as the design moved it, B and C.
+    let read = f3d_bodies(&f3d_with_history_blob("states", &history_blob(&worked_example_states())), "states.f3d").expect("the history blob reads");
+    assert_eq!(read.bodies.len(), 3, "the newest state holds three bodies, the states before two: {:?}", read.warnings);
+    // The corner the design moved: A at 9 model units (90 mm), B at 10, C at 8.
+    let heights: Vec<f64> = read.bodies.iter().map(|body| corner_z(&body.body)).collect();
+    assert_eq!(heights, vec![90.0, 100.0, 80.0], "A as the design moved it, B, C");
+    for body in &read.bodies {
+        assert_eq!(body.body.face_count(), 6, "{}", body.name);
+        assert!(body.warnings.is_empty(), "{}: {:?}", body.name, body.warnings);
+    }
+}
+
+#[test]
+fn a_body_only_an_older_state_holds_is_not_imported_and_is_named() {
+    let zip = f3d_with_history_blob("states", &history_blob(&worked_example_states()));
+    let read = f3d_bodies(&zip, "states.f3d").expect("the history blob reads");
+    // A's version at 10 units, the one state 3 moved away from, is a distinct body of the blob and
+    // must not come back: three bodies, not four, and no body at A's old shape.
+    assert_eq!(read.bodies.len(), 3, "{:?}", read.warnings);
+    assert!(read.bodies.iter().any(|body| corner_z(&body.body) == 90.0), "the state the design ended in holds A moved, and it is imported");
+    let warning = read
+        .warnings
+        .iter()
+        .find(|warning| warning.contains("older history states"))
+        .unwrap_or_else(|| panic!("no warning names the body left out: {:?}", read.warnings));
+    assert!(warning.contains("1 body(s)"), "{warning}");
+    assert!(warning.contains("not imported"), "{warning}");
+}
+
+#[test]
+fn a_plain_smb_blob_keeps_every_body_it_holds() {
+    // A blob without history is unaffected: one body, no history warning.
+    let read = f3d_bodies(&f3d_with_blob("cube", &cube_blob(UNITS)), "cube.f3d").expect("the cube reads");
+    assert_eq!(read.bodies.len(), 1);
+    assert!(read.warnings.is_empty(), "{:?}", read.warnings);
+    // Beside a history blob in the same archive it is still read whole, while the history blob
+    // gives its newest state's three bodies.
+    let plain = format!("{ASSET}/Breps.BlobParts/BREP.plain.smb");
+    let history = format!("{ASSET}/Breps.BlobParts/BREP.states.smbh");
+    let zip = safe_zip::write(&[(plain.as_str(), &cube_blob(UNITS)), (history.as_str(), &history_blob(&worked_example_states()))])
+        .expect("deflating two body blobs");
+    let read = f3d_bodies(&zip, "two.f3d").expect("both blobs read");
+    assert_eq!(read.bodies.len(), 4, "the cube and the newest state's three: {:?}", read.warnings);
+    assert_eq!(read.bodies.iter().filter(|body| body.body.face_count() == 6).count(), 4);
+}
+
+#[test]
 fn a_truncated_body_blob_is_an_error() {
     let blob = cube_blob(UNITS);
     // Cut into the header: nothing after it is ASM at all.
@@ -199,6 +279,32 @@ fn a_real_file_reads_as_bodies_and_measures() {
     let read = f3d_bodies(&bytes, &path).expect("the file reads as bodies");
     println!("bodies: {}", read.bodies.len());
     println!("system: {:?}", read.system);
+    // Per blob: what the file holds, what every record of it converts to (the bodies-only import's
+    // way), and what the newest history state gives (this import's way). Where the two differ, the
+    // history explains it; where they agree, the blob's records are the state the design ended in.
+    let doc = super::container::open(&bytes).expect("the archive reads");
+    let options = super::convert::Options::default();
+    for blob in doc.body_blobs() {
+        let parsed = super::asm::file::AsmFile::parse(blob.bytes).expect("a body blob of the file parses");
+        let records = super::convert::body_records(&parsed);
+        let top_level = records.iter().filter(|(_, top)| *top).count();
+        let states = super::asm::history::History::parse(&parsed).ok().flatten().map_or(0, |history| history.states.len());
+        let mut blob_warnings = Vec::new();
+        let newest = super::blob_bodies(&parsed, blob.history, blob.entry, &path, &options, &mut blob_warnings);
+        println!(
+            "  blob {} ({}): {} bytes, {} body record(s) ({} top-level), {states} history state(s): every record = {} body(s), newest state = {} body(s)",
+            blob.entry,
+            if blob.history { "history" } else { "plain" },
+            blob.bytes.len(),
+            records.len(),
+            top_level,
+            records.len(),
+            newest.len()
+        );
+        for warning in &blob_warnings {
+            println!("      - {warning}");
+        }
+    }
     for body in &read.bodies {
         println!(
             "  {:20} faces={:4} edges={:5} verts={:5} warnings={}",
@@ -252,17 +358,11 @@ fn a_real_file_reads_as_bodies_and_measures() {
     // The part's real size is the one thing a synthetic fixture cannot tell us: print each closed
     // body's bounding box so a dimension the user knows can be checked against it.
     for body in &read.bodies {
-        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
-        for vertex in &body.body.vertices {
-            for k in 0..3 {
-                lo[k] = lo[k].min(vertex.point[k]);
-                hi[k] = hi[k].max(vertex.point[k]);
-            }
-        }
         if body.body.vertices.is_empty() {
             continue;
         }
-        println!("  {:8} bbox {:.3} x {:.3} x {:.3} mm", body.name, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+        let [x, y, z] = size(&body.body);
+        println!("  {:8} bbox {x:.3} x {y:.3} x {z:.3} mm", body.name);
     }
 
     let (text, warnings) = f3d_to_step(&bytes, &path).expect("restated as STEP");

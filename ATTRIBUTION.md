@@ -913,7 +913,7 @@ Original SolidCraft drawings, Open for owner review; no runtime assignments.
 | crates/mcp/src/server.rs, crates/mcp/src/backend.rs (JSON-RPC framing, MCP lifecycle, control-port bridge) | CADCraft `crates/mcp/src/{server,backend}.rs` | MIT OR Apache-2.0 |
 | crates/mcp/src/tools.rs (tool schema helpers and argument checking) | CADCraft `crates/mcp/src/tools.rs`, GridCraft `crates/mcp/src/tools.rs` | MIT OR Apache-2.0 |
 | crates/io/src/threemf.rs (bounded zip part reading and writing) | GridCraft `crates/xlsx/src/package.rs` | MIT OR Apache-2.0 |
-| crates/io/src/f3d/ (Fusion 360 ASM body blobs, the neutral B-rep, and their conversion) | MitCad `core/asm/src/asm/{mod,token,file,geom}.rs`, `core/asm/src/{brep,ids,convert,testdata}.rs`, `core/f3d-file/src/container.rs` (https://github.com/mitcad/Mitcad) | MIT |
+| crates/io/src/f3d/ (Fusion 360 ASM body blobs, the neutral B-rep, and their conversion) | MitCad `core/asm/src/asm/{mod,token,file,geom,history}.rs`, `core/asm/src/{brep,ids,convert,testdata,history_states}.rs`, `core/f3d-file/src/container.rs` (https://github.com/mitcad/Mitcad) | MIT |
 | crates/ui-egui/src/titlebar.rs (title bar drag, caption buttons, resize zones, their tests) and the window setup in apps/solidcraft/src/main.rs | VectorCraft `crates/ui-egui/src/titlebar.rs`, `apps/vectorcraft/src/main.rs` | MIT OR Apache-2.0 |
 | apps/solidcraft/src/open_documents.rs (macOS: files opened from Finder and the Dock, its test) | VectorCraft `apps/vectorcraft/src/open_documents.rs` (https://github.com/storytold/vectorcraft) | MIT OR Apache-2.0 |
 | LICENSE-MIT, LICENSE-APACHE (licence text) | CADCraft | — |
