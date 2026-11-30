@@ -8,10 +8,12 @@
 use solidcraft_kernel::{measure, step_import_shared, step_orientation_errors};
 
 use super::asm::testdata::{
-    UNITS, blend_without_stored_blob, cone_blob, cube_blob, cylinder_blob, history_blob, revolution_blob, sphere_blob, torus_blob, truncated,
-    worked_example_states,
+    HistoryBody, UNITS, blend_without_stored_blob, cone_blob, cube_blob, cylinder_blob, history_blob, revolution_blob, sphere_blob, torus_blob,
+    truncated, worked_example_states,
 };
 use super::brep::Body;
+use super::design::appearance::MapKind;
+use super::design::writer::DesignWriter;
 use super::{f3d_bodies, f3d_to_step, is_f3d_path};
 use crate::StepNames;
 use crate::safe_zip;
@@ -24,16 +26,33 @@ fn rel(a: f64, b: f64) -> f64 {
 }
 
 /// An `.f3d` archive holding one body blob: `BREP.<guid>.smb` under the asset's
-/// `Breps.BlobParts`, the entry shape a real file uses (`container.rs:166-172`).
+/// `Breps.BlobParts`, the entry shape a real file uses (`container.rs:166-172`), beside a design
+/// segment that names no body — every real file carries one.
 fn f3d_with_blob(guid: &str, blob: &[u8]) -> Vec<u8> {
-    let entry = format!("{ASSET}/Breps.BlobParts/BREP.{guid}.smb");
-    safe_zip::write(&[(entry.as_str(), blob)]).expect("deflating one body blob")
+    f3d_with_bodies_and_design(&[(guid, blob, false)], Some(&DesignWriter::default()))
 }
 
 /// The same for a history blob: `BREP.<guid>.smbh`.
 fn f3d_with_history_blob(guid: &str, blob: &[u8]) -> Vec<u8> {
-    let entry = format!("{ASSET}/Breps.BlobParts/BREP.{guid}.smbh");
-    safe_zip::write(&[(entry.as_str(), blob)]).expect("deflating one history blob")
+    f3d_with_bodies_and_design(&[(guid, blob, true)], Some(&DesignWriter::default()))
+}
+
+/// An `.f3d` archive holding the blobs and, where `design` names any body, the design segment
+/// that names them: `Design1`'s `MetaStream.dat` and `BulkStream.dat`, the entry shape a real file
+/// uses (`container.rs:161`).
+fn f3d_with_bodies_and_design(blobs: &[(&str, &[u8], bool)], design: Option<&DesignWriter>) -> Vec<u8> {
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    for (guid, bytes, history) in blobs {
+        let name = if *history { format!("{ASSET}/Breps.BlobParts/BREP.{guid}.smbh") } else { format!("{ASSET}/Breps.BlobParts/BREP.{guid}.smb") };
+        entries.push((name, bytes.to_vec()));
+    }
+    if let Some(design) = design {
+        let (meta, bulk) = design.streams();
+        entries.push(("FusionAssetName[Active]/Design1/MetaStream.dat".to_string(), meta));
+        entries.push(("FusionAssetName[Active]/Design1/BulkStream.dat".to_string(), bulk));
+    }
+    let refs: Vec<(&str, &[u8])> = entries.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).collect();
+    safe_zip::write(&refs).expect("deflating the archive")
 }
 
 /// The bounding box of a body, as its size along x, y and z.
@@ -82,7 +101,6 @@ fn is_f3d_path_reads_f3d_and_f3z_in_any_case() {
 fn a_cube_blob_is_one_closed_body_of_six_faces() {
     let zip = f3d_with_blob("cube", &cube_blob(UNITS));
     let read = f3d_bodies(&zip, "cube.f3d").expect("the cube reads");
-    assert!(read.warnings.is_empty(), "{:?}", read.warnings);
     let [body] = &read.bodies[..] else { panic!("one body, got {}", read.bodies.len()) };
     assert_eq!(body.body.face_count(), 6);
     assert_eq!(body.body.edges.len(), 12);
@@ -90,6 +108,8 @@ fn a_cube_blob_is_one_closed_body_of_six_faces() {
     assert_eq!(body.name, "Body 1", "the file names no body, so the converter numbers it");
     assert!(body.warnings.is_empty(), "{:?}", body.warnings);
     assert_eq!(read.named().len(), 1);
+    // The design names no body map, so the whole blob is the model, and the import says so.
+    assert!(read.warnings.iter().all(|w| w.contains("names no body map")), "{:?}", read.warnings);
 }
 
 #[test]
@@ -97,7 +117,7 @@ fn a_cube_blob_becomes_a_hundred_millimetre_cube() {
     // The fixture is a 10-unit box and the import's scale is 10 mm per unit (the header's `units`
     // does not move it, `probe_tests.rs` probe (c)): 100 mm on a side, 1e6 mm³.
     let (text, warnings) = step_of("cube", &cube_blob(UNITS));
-    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(warnings.iter().all(|w| w.contains("names no body map")), "{warnings:?}");
     assert_eq!(faces_written(&text), 6);
     let imported = step_import_shared(&text).expect("the written STEP reads");
     assert_eq!(imported.bodies.len(), 1, "{:?}", imported.warnings);
@@ -180,12 +200,11 @@ fn a_blend_without_its_stored_approximation_loses_its_face_and_says_so() {
     // an approximation: nothing exact can be written for that face, so it is left out and named.
     let (cylinder, cylinder_warnings) = step_of("cylinder", &cylinder_blob(UNITS));
     let (blend, warnings) = step_of("blend", &blend_without_stored_blob(UNITS));
-    assert!(cylinder_warnings.is_empty(), "{cylinder_warnings:?}");
+    assert!(cylinder_warnings.iter().all(|w| w.contains("names no body map")), "{cylinder_warnings:?}");
     assert_eq!(faces_written(&cylinder), 3, "the cylinder's two discs and its side");
     assert_eq!(faces_written(&blend), 2, "the blend face is left out, not faked\n{blend}");
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].contains("blend"), "{warnings:?}");
-    assert!(warnings[0].contains("left out"), "{warnings:?}");
+    let blend_warning = warnings.iter().find(|w| w.contains("blend")).unwrap_or_else(|| panic!("{warnings:?}"));
+    assert!(blend_warning.contains("left out"), "{warnings:?}");
 }
 
 #[test]
@@ -226,13 +245,11 @@ fn a_plain_smb_blob_keeps_every_body_it_holds() {
     // A blob without history is unaffected: one body, no history warning.
     let read = f3d_bodies(&f3d_with_blob("cube", &cube_blob(UNITS)), "cube.f3d").expect("the cube reads");
     assert_eq!(read.bodies.len(), 1);
-    assert!(read.warnings.is_empty(), "{:?}", read.warnings);
+    assert!(read.warnings.iter().all(|w| w.contains("names no body map")), "{:?}", read.warnings);
     // Beside a history blob in the same archive it is still read whole, while the history blob
     // gives its newest state's three bodies.
-    let plain = format!("{ASSET}/Breps.BlobParts/BREP.plain.smb");
-    let history = format!("{ASSET}/Breps.BlobParts/BREP.states.smbh");
-    let zip = safe_zip::write(&[(plain.as_str(), &cube_blob(UNITS)), (history.as_str(), &history_blob(&worked_example_states()))])
-        .expect("deflating two body blobs");
+    let (cube, states) = (cube_blob(UNITS), history_blob(&worked_example_states()));
+    let zip = f3d_with_bodies_and_design(&[("plain", &cube, false), ("states", &states, true)], Some(&DesignWriter::default()));
     let read = f3d_bodies(&zip, "two.f3d").expect("both blobs read");
     assert_eq!(read.bodies.len(), 4, "the cube and the newest state's three: {:?}", read.warnings);
     assert_eq!(read.bodies.iter().filter(|body| body.body.face_count() == 6).count(), 4);
@@ -268,6 +285,258 @@ fn bytes_that_are_not_an_archive_are_an_error() {
 }
 
 #[test]
+fn a_body_the_design_hides_is_imported_hidden() {
+    // The design's light bulb for the body is off (the browser node's byte; a record laid out
+    // for the version-19 bulb byte is read too, `f3d::design::appearance`). The body is imported
+    // — the design hides it, it does not delete it — and the STEP text carries the design's layer
+    // so our own reader brings it in hidden.
+    let mut design = DesignWriter::default();
+    design.naming_bodies(&[(248, "BREP.cube.smb", 0, 0, 0)]);
+    let blob = cube_blob(UNITS);
+    let zip = f3d_with_bodies_and_design(&[("cube", &blob, false)], Some(&design));
+    let read = f3d_bodies(&zip, "hidden.f3d").expect("the design reads");
+    let [body] = &read.bodies[..] else { panic!("one body, got {}", read.bodies.len()) };
+    assert!(body.hidden, "the design's light bulb is off: {:?}", read.warnings);
+    assert_eq!(body.body.face_count(), 6);
+    assert!(read.warnings.iter().any(|w| w == "1 body(s) are hidden in the design"), "{:?}", read.warnings);
+    assert!(!read.warnings.iter().any(|w| w.contains("visibility is known for")), "the design names the only body: {:?}", read.warnings);
+    let (text, warnings) = f3d_to_step(&zip, "hidden.f3d").expect("the design reads");
+    assert!(text.contains("PRESENTATION_LAYER_ASSIGNMENT('Hidden','',("), "{text}");
+    assert!(text.contains("INVISIBILITY((#"), "{text}");
+    // The import says what it did to the design's light bulb, and reports nothing else.
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("1 body(s) are hidden in the design"), "{warnings:?}");
+    let imported = step_import_shared(&text).expect("the written STEP reads");
+    assert_eq!(imported.bodies.len(), 1, "{:?}", imported.warnings);
+    assert!(imported.bodies[0].hidden, "the reader brings the body in hidden");
+}
+
+#[test]
+fn a_body_the_design_removed_is_not_imported_and_is_named() {
+    // Two blobs, one body each; the design's browser node says it took the first out of the
+    // design while its blob still holds it. Only the second is imported, and the warning says
+    // the body the design removed is missing rather than the blob reading as empty.
+    let mut design = DesignWriter::default();
+    design.naming_bodies(&[(248, "BREP.gone.smb", 0, 1, 1), (250, "BREP.stays.smb", 0, 0, 1)]);
+    let (gone, stays) = (cube_blob(UNITS), cube_blob(UNITS));
+    let zip = f3d_with_bodies_and_design(&[("gone", &gone, false), ("stays", &stays, false)], Some(&design));
+    let read = f3d_bodies(&zip, "removed.f3d").expect("the design reads");
+    assert_eq!(read.bodies.len(), 1, "the body the design removed is not imported: {:?}", read.warnings);
+    assert!(!read.bodies[0].hidden);
+    assert!(read.warnings.iter().any(|w| w == "1 body(s) the design removed are not imported"), "{:?}", read.warnings);
+    assert!(!read.warnings.iter().any(|w| w.contains("no solid body")), "a removal is not an empty blob: {:?}", read.warnings);
+    let (text, _) = f3d_to_step(&zip, "removed.f3d").expect("the design reads");
+    assert!(
+        !text.contains("PRESENTATION_LAYER_ASSIGNMENT"),
+        "no body of this file is hidden
+{text}"
+    );
+}
+
+#[test]
+fn a_file_without_a_design_says_so_and_shows_every_body() {
+    let blob = cube_blob(UNITS);
+    let zip = f3d_with_bodies_and_design(&[("cube", &blob, false)], None);
+    let read = f3d_bodies(&zip, "plain.f3d").expect("the body reads");
+    assert_eq!(read.bodies.len(), 1);
+    assert!(!read.bodies[0].hidden, "a design that says nothing hides nothing");
+    let warning = read
+        .warnings
+        .iter()
+        .find(|warning| warning.contains("no design segment"))
+        .unwrap_or_else(|| panic!("no warning says the design says nothing: {:?}", read.warnings));
+    assert!(warning.contains("every body is imported shown"), "{warning}");
+    let (text, _) = f3d_to_step(&zip, "plain.f3d").expect("the body reads");
+    assert!(!text.contains("PRESENTATION_LAYER_ASSIGNMENT"), "{text}");
+    assert!(!text.contains("INVISIBILITY"), "{text}");
+}
+
+#[test]
+fn a_history_blob_takes_the_designs_flags_on_the_state_it_ended_in() {
+    // The same history blob as the tests above, the design naming its three bodies: the first is
+    // hidden, the third was removed. The newest state is the one the flags land on, and the body
+    // only the older states hold stays out of the import either way.
+    // The worked example's bodies carry no key, so the design names them by the keys the map
+    // gives: A 7, B 9, C 11, the way a real design names its bodies.
+    let blob = with_body_keys(&history_blob(&worked_example_states()), &[7, 9, 11]);
+    let mut design = DesignWriter::default();
+    design.naming_bodies(&[(248, "BREP.states.smbh", 7, 0, 0), (250, "BREP.states.smbh", 9, 0, 1), (252, "BREP.states.smbh", 11, 1, 1)]);
+    let zip = f3d_with_bodies_and_design(&[("states", &blob, true)], Some(&design));
+    let read = f3d_bodies(&zip, "states.f3d").expect("the history blob reads");
+    assert_eq!(read.bodies.len(), 2, "the removed body and the older state's are both out: {:?}", read.warnings);
+    assert_eq!(read.bodies.iter().filter(|body| body.hidden).count(), 1, "{:?}", read.warnings);
+    // A sits at the height the design moved it to and is the hidden one; B is shown; C is gone.
+    let shown: Vec<f64> = read.bodies.iter().filter(|body| !body.hidden).map(|body| corner_z(&body.body)).collect();
+    let hidden: Vec<f64> = read.bodies.iter().filter(|body| body.hidden).map(|body| corner_z(&body.body)).collect();
+    assert_eq!(hidden, vec![90.0], "the design hid the first body of the newest state");
+    assert_eq!(shown, vec![100.0], "the body the design left alone is shown");
+    assert!(read.warnings.iter().any(|w| w == "1 body(s) the design removed are not imported"), "{:?}", read.warnings);
+    assert!(read.warnings.iter().any(|w| w == "1 body(s) are hidden in the design"), "{:?}", read.warnings);
+    assert!(read.warnings.iter().any(|w| w.contains("older history states")), "the older state's body is still named: {:?}", read.warnings);
+}
+
+/// An ASM blob of `keys.len()` box bodies, each body record carrying the key at its place: the
+/// body map names a body by that key (`super::design::visibility`), and the box is what the
+/// conversion and the selection are measured on.
+fn keyed_bodies(keys: &[i32]) -> Vec<u8> {
+    let state: Vec<HistoryBody> = keys.iter().enumerate().map(|(k, _)| HistoryBody { id: k as u32 + 1, top: 10.0 - 2.0 * k as f64 }).collect();
+    with_body_keys(&history_blob(&[state]), keys)
+}
+
+/// `blob` with its body records' key field set to `keys`, in record order: the field after the
+/// record's attribute, which the fixtures write as `-1` (no key).
+fn with_body_keys(blob: &[u8], keys: &[i32]) -> Vec<u8> {
+    // `body` written as a bare identifier, its attribute pointer, and its key.
+    const HEAD: [u8; 11] = [0x0d, 0x04, b'b', b'o', b'd', b'y', 0x0c, 0xff, 0xff, 0xff, 0xff];
+    const KEY: [u8; 5] = [0x04, 0xff, 0xff, 0xff, 0xff];
+    let mut out = blob.to_vec();
+    let mut patched = 0;
+    for at in 0..blob.len().saturating_sub(HEAD.len() + KEY.len()) {
+        if blob[at..at + HEAD.len()] != HEAD || blob[at + HEAD.len()..at + HEAD.len() + KEY.len()] != KEY {
+            continue;
+        }
+        let key = keys.get(patched).copied().unwrap_or(-1);
+        let value = at + HEAD.len() + 1;
+        out[value..value + 4].copy_from_slice(&key.to_le_bytes());
+        patched += 1;
+    }
+    assert_eq!(patched, keys.len(), "the blob holds {patched} body records, not {}", keys.len());
+    out
+}
+
+/// The design that names `bodies` in `blobs` through maps of the given families: each map is the
+/// blob's basename, its family, and its `(selector, entity)` pairs.
+fn design_for(bodies: &[(u64, &str, u64, u8, u8)], maps: &[(&str, MapKind, &[(u64, u64)])]) -> DesignWriter {
+    let mut design = DesignWriter::default();
+    design.bodies_and_nodes(bodies);
+    for (k, (blob, kind, pairs)) in maps.iter().enumerate() {
+        design.map(1000 + k as u64, *kind, Some(blob), pairs);
+    }
+    design
+}
+
+/// A modern body map that names a body selects the model: its `.smbh` is imported, and the `.smb`
+/// snapshot beside it — a cache of the same design, not its bodies — is not.
+#[test]
+fn the_modern_map_selects_the_model_body_and_the_snapshot_is_not_imported() {
+    let (modern, snapshot) = (keyed_bodies(&[4566]), keyed_bodies(&[3, 9]));
+    let design = design_for(
+        &[(248, "BREP.modern.smbh", 4566, 0, 1), (250, "BREP.snap.smb", 3, 0, 1)],
+        &[("BREP.modern.smbh", MapKind::Modern, &[(4566, 248)]), ("BREP.snap.smb", MapKind::Snapshot, &[(3, 250)])],
+    );
+    let zip = f3d_with_bodies_and_design(&[("modern", &modern, true), ("snap", &snapshot, false)], Some(&design));
+    let read = f3d_bodies(&zip, "sample.f3d").expect("the file reads");
+    assert_eq!(read.bodies.len(), 1, "one model body, not the snapshot's two: {:?}", read.warnings);
+    let warning = read.warnings.iter().find(|w| w.contains("do not select")).unwrap_or_else(|| panic!("{:?}", read.warnings));
+    assert!(warning.contains("1 blob(s)"), "{warning}");
+}
+
+/// With no modern map, the snapshot map selects the model: its `.smb` bodies, the ones its
+/// selectors name.
+#[test]
+fn the_snapshot_map_selects_the_model_without_a_modern_map() {
+    let snapshot = keyed_bodies(&[3, 9]);
+    let design = design_for(&[(248, "BREP.snap.smb", 3, 0, 1)], &[("BREP.snap.smb", MapKind::Snapshot, &[(3, 248)])]);
+    let zip = f3d_with_bodies_and_design(&[("snap", &snapshot, false)], Some(&design));
+    let read = f3d_bodies(&zip, "snapshot.f3d").expect("the file reads");
+    assert_eq!(read.bodies.len(), 1, "{:?}", read.warnings);
+    let warning = read.warnings.iter().find(|w| w.contains("do not select")).unwrap_or_else(|| panic!("{:?}", read.warnings));
+    assert!(warning.contains("1 body(s)"), "{warning}");
+}
+
+/// A modern map with no pair and a `.smbh` basename names no body, so the snapshot maps select the
+/// model: the `.smb` bodies are imported.
+#[test]
+fn an_empty_modern_map_with_a_basename_leaves_the_snapshot_the_model() {
+    let snapshot = keyed_bodies(&[3, 9]);
+    let design = design_for(
+        &[(248, "BREP.snap.smb", 3, 0, 1)],
+        &[("BREP.modern.smbh", MapKind::Modern, &[]), ("BREP.snap.smb", MapKind::Snapshot, &[(3, 248)])],
+    );
+    let zip = f3d_with_bodies_and_design(&[("snap", &snapshot, false)], Some(&design));
+    let read = f3d_bodies(&zip, "snapshot.f3d").expect("the file reads");
+    assert_eq!(read.bodies.len(), 1, "{:?}", read.warnings);
+}
+
+/// A modern map with no pair and no basename selects an empty model: a design without a body
+/// imports none, and does not fall back to every blob.
+#[test]
+fn an_empty_modern_map_with_no_basename_imports_no_body() {
+    let snapshot = keyed_bodies(&[3, 9]);
+    let mut design = DesignWriter::default();
+    design.bodies_and_nodes(&[(248, "BREP.snap.smb", 3, 0, 1)]);
+    design.map(1000, MapKind::Modern, None, &[]);
+    let zip = f3d_with_bodies_and_design(&[("snap", &snapshot, false)], Some(&design));
+    let error = f3d_bodies(&zip, "bodyless.f3d").expect_err("the design selects no body");
+    assert!(error.contains("select no body"), "{error}");
+    assert!(!error.contains("do not select"), "no blob was imported, so none was skipped: {error}");
+}
+
+/// A design that names no body map has no partition: every blob is the model, and it says so.
+#[test]
+fn a_design_without_a_body_map_imports_every_blob_and_says_so() {
+    let (a, b) = (keyed_bodies(&[1]), keyed_bodies(&[1, 2]));
+    let zip = f3d_with_bodies_and_design(&[("a", &a, false), ("b", &b, false)], Some(&DesignWriter::default()));
+    let read = f3d_bodies(&zip, "two.f3d").expect("both blobs read");
+    assert_eq!(read.bodies.len(), 3, "{:?}", read.warnings);
+    assert!(read.warnings.iter().any(|w| w.contains("names no body map")), "{:?}", read.warnings);
+}
+
+/// A modern map that names a blob the file does not hold imports no body, names the blob it could
+/// not find, and does not fall back to every blob.
+#[test]
+fn a_map_that_names_an_absent_blob_imports_no_body() {
+    let present = keyed_bodies(&[3, 9]);
+    let design = design_for(&[(248, "BREP.missing.smbh", 4566, 0, 1)], &[("BREP.missing.smbh", MapKind::Modern, &[(4566, 248)])]);
+    let zip = f3d_with_bodies_and_design(&[("snap", &present, false)], Some(&design));
+    let error = f3d_bodies(&zip, "absent.f3d").expect_err("the design names a blob the file does not hold");
+    assert!(error.contains("BREP.missing.smbh"), "{error}");
+    assert!(error.contains("does not hold"), "{error}");
+}
+
+/// Two selectors pick their own two bodies of a `.smbh`'s newest state, by key: the third body of
+/// the state is not a body of the design and is not imported.
+#[test]
+fn two_selectors_pick_their_two_bodies_of_a_history_blob() {
+    let modern = keyed_bodies(&[7, 9, 11]);
+    let design = design_for(
+        &[(248, "BREP.modern.smbh", 7, 0, 1), (250, "BREP.modern.smbh", 9, 0, 1)],
+        &[("BREP.modern.smbh", MapKind::Modern, &[(7, 248), (9, 250)])],
+    );
+    let zip = f3d_with_bodies_and_design(&[("modern", &modern, true)], Some(&design));
+    let read = f3d_bodies(&zip, "two.f3d").expect("the file reads");
+    assert_eq!(read.bodies.len(), 2, "the two the map names: {:?}", read.warnings);
+    let warning = read.warnings.iter().find(|w| w.contains("do not select")).unwrap_or_else(|| panic!("{:?}", read.warnings));
+    assert!(warning.contains("1 body(s)"), "{warning}");
+}
+
+/// A selector no body key carries names nothing: the import warns and invents no body.
+#[test]
+fn a_selector_no_body_key_carries_imports_no_body() {
+    let modern = keyed_bodies(&[7, 9]);
+    let design = design_for(&[(248, "BREP.modern.smbh", 5, 0, 1)], &[("BREP.modern.smbh", MapKind::Modern, &[(5, 248)])]);
+    let zip = f3d_with_bodies_and_design(&[("modern", &modern, true)], Some(&design));
+    let error = f3d_bodies(&zip, "unresolved.f3d").expect_err("the selector names no body");
+    assert!(error.contains("selector 5 names no body"), "{error}");
+    assert!(error.contains("no body is guessed"), "{error}");
+}
+
+/// A `.smbh` whose map names every body it ended with imports that state whole: the selection is
+/// the newest state's bodies, not the records of the states before it.
+#[test]
+fn a_history_blob_whose_map_names_every_body_imports_its_newest_state_whole() {
+    let modern = keyed_bodies(&[7, 9, 11]);
+    let design = design_for(
+        &[(248, "BREP.modern.smbh", 7, 0, 1), (250, "BREP.modern.smbh", 9, 0, 1), (252, "BREP.modern.smbh", 11, 0, 1)],
+        &[("BREP.modern.smbh", MapKind::Modern, &[(7, 248), (9, 250), (11, 252)])],
+    );
+    let zip = f3d_with_bodies_and_design(&[("modern", &modern, true)], Some(&design));
+    let read = f3d_bodies(&zip, "whole.f3d").expect("the file reads");
+    assert_eq!(read.bodies.len(), 3, "{:?}", read.warnings);
+    assert!(!read.warnings.iter().any(|w| w.contains("do not select")), "every body is selected: {:?}", read.warnings);
+}
+
+#[test]
 #[ignore = "reads a real .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
 fn a_real_file_reads_as_bodies_and_measures() {
     // Files from Fusion vary more than any synthetic fixture can, so a real one is read on demand:
@@ -290,9 +559,10 @@ fn a_real_file_reads_as_bodies_and_measures() {
         let top_level = records.iter().filter(|(_, top)| *top).count();
         let states = super::asm::history::History::parse(&parsed).ok().flatten().map_or(0, |history| history.states.len());
         let mut blob_warnings = Vec::new();
-        let newest = super::blob_bodies(&parsed, blob.history, blob.entry, &path, &options, &mut blob_warnings);
+        let flags = super::design::BlobFlags::default();
+        let (newest, unselected) = super::blob_bodies(&parsed, blob.history, blob.entry, &path, &options, &flags, &mut blob_warnings);
         println!(
-            "  blob {} ({}): {} bytes, {} body record(s) ({} top-level), {states} history state(s): every record = {} body(s), newest state = {} body(s)",
+            "  blob {} ({}): {} bytes, {} body record(s) ({} top-level), {states} history state(s): every record = {} body(s), newest state = {} body(s), {unselected} unselected",
             blob.entry,
             if blob.history { "history" } else { "plain" },
             blob.bytes.len(),
@@ -385,5 +655,111 @@ fn a_real_file_reads_as_bodies_and_measures() {
     }
     for warning in &feature.warnings {
         println!("  import: {warning}");
+    }
+}
+
+#[test]
+#[ignore = "reads a real .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn a_real_file_visibility_probe() {
+    // What the design says about a real file's bodies, printed and not asserted: which segment is
+    // its design, how many body records it holds, and how many of the imported bodies it names.
+    // A file the port cannot read says so here (no design segment, no body map, `selector ... names
+    // no body`), and the import then shows every body: this test is the measurement, not a verdict.
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { panic!("set SOLIDCRAFT_F3D to a .f3d file") };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    println!("\n=== {path} ({} bytes) ===", bytes.len());
+    let doc = super::container::open(&bytes).expect("the archive reads");
+    for segment in doc.segments() {
+        let size = |path: Option<&str>| doc.bytes_at(path.unwrap_or_default()).map_or(0, |bytes| bytes.len());
+        println!(
+            "segment: {} ({}{}) meta {} B, bulk {} B",
+            segment.name,
+            segment.kind,
+            if segment.is_design() { ", the design" } else { "" },
+            size(segment.meta),
+            size(segment.bulk)
+        );
+    }
+    let mut visibility = super::design::read(&doc, &path);
+    let options = super::convert::Options::default();
+    let (mut records, mut mapped) = (0usize, 0usize);
+    for blob in doc.body_blobs() {
+        let parsed = match super::asm::file::AsmFile::parse(blob.bytes) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                println!("  blob {} ({} bytes): does not parse ({error})", blob.entry, blob.bytes.len());
+                continue;
+            }
+        };
+        let flags = visibility.for_blob(blob.entry, &parsed);
+        let mut warnings = Vec::new();
+        let (imported, unselected) = super::blob_bodies(&parsed, blob.history, blob.entry, &path, &options, &flags, &mut warnings);
+        let here = imported.iter().filter(|body| flags.of(body.record).known()).count();
+        println!(
+            "  blob {} ({} bytes, {}): {} body record(s), {} imported, {here} with a flag, {unselected} not selected",
+            blob.entry,
+            blob.bytes.len(),
+            if blob.history { "history" } else { "plain" },
+            super::convert::body_records(&parsed).len(),
+            imported.len()
+        );
+        records += imported.len();
+        mapped += here;
+    }
+    println!(
+        "body maps: {} modern ({} pair(s)), {} snapshot ({} pair(s))",
+        visibility.stats.modern_maps, visibility.stats.modern_pairs, visibility.stats.snapshot_maps, visibility.stats.snapshot_pairs
+    );
+    // Per map record: whether it reads as a map at all, and what it names. A family this port reads
+    // no map from is where a real file's body selection is lost.
+    if let Some(segment) = doc.segments().into_iter().find(|segment| segment.is_design())
+        && let (Some(meta), Some(bulk)) = (segment.meta, segment.bulk)
+        && let (Some(meta), Some(bulk)) = (doc.bytes_at(meta), doc.bytes_at(bulk))
+        && let Ok(seg) = super::design::stream::Segment::parse(meta, bulk)
+    {
+        for kind in super::design::appearance::MapKind::ALL {
+            for object in seg.objects_of(kind.class()) {
+                let data = seg.data(object);
+                let read = match super::design::appearance::body_map(&seg, data) {
+                    Some(map) => format!("{:?} pair(s), blob {:?}", map.pairs, map.blob),
+                    None => "not a map".to_string(),
+                };
+                println!("  map record {} of {kind:?}: {} bytes: {read}", object.id, data.len());
+            }
+        }
+    }
+    match visibility.model() {
+        super::design::ModelSet::Selected(blobs) => {
+            println!("model set: {} blob(s)", blobs.len());
+            for blob in blobs {
+                println!("  {}: selector(s) {:?}", blob.blob, blob.selectors);
+            }
+        }
+        other => println!("model set: {other:?}"),
+    }
+    println!("BODY_RECORD objects: {} ({} node(s) read)", visibility.stats.node_records, visibility.stats.nodes);
+    println!(
+        "body map records: {}; BODY objects: {} ({} in a body map)",
+        visibility.stats.map_records, visibility.stats.body_records, visibility.stats.mapped
+    );
+    println!("bodies imported: {records}");
+    println!("mapped to imported records: {mapped}/{records}");
+    let hidden = visibility.looks.iter().filter(|look| look.hidden == Some(true)).count();
+    let removed = visibility.looks.iter().filter(|look| look.removed == Some(true)).count();
+    println!("hidden: {hidden}, removed: {removed}");
+    println!("(blob, record, hidden, removed):");
+    for look in &visibility.looks {
+        println!("  ({}, {}, {:?}, {:?})", look.blob, look.record, look.hidden, look.removed);
+    }
+    for warning in &visibility.warnings {
+        println!("  design: {warning}");
+    }
+    let read = f3d_bodies(&bytes, &path).expect("the file reads as bodies");
+    println!("bodies as the import takes them: {}", read.bodies.len());
+    for body in &read.bodies {
+        println!("  {:20} hidden={} bbox {:?} mm", body.name, body.hidden, size(&body.body));
+    }
+    for warning in &read.warnings {
+        println!("  file: {warning}");
     }
 }

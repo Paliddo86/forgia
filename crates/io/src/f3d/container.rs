@@ -190,17 +190,18 @@ pub fn classify(name: &str) -> (Option<String>, EntryKind) {
 }
 
 /// The JSON of `Properties.dat`: a u32 little-endian length, then that many bytes of JSON
-/// (MitCad :292-302). Anything else is an error, never an empty answer.
-fn parse_properties(data: &[u8]) -> Result<&str, &'static str> {
+/// (MitCad :292-302). A length of zero is a file that carries no properties, not a malformed one
+/// (real files have the four zero bytes); anything else short of its prefix is an error.
+fn parse_properties(data: &[u8]) -> Result<Option<&str>, &'static str> {
     let prefix = data.get(..4).ok_or("shorter than its length prefix")?;
     let length = u32::from_le_bytes([prefix[0], prefix[1], prefix[2], prefix[3]]) as usize;
     let payload = data.get(4..).ok_or("shorter than its length prefix")?;
     let json = payload.get(..length).ok_or("fewer bytes than its length prefix claims")?;
     let text = std::str::from_utf8(json).map_err(|_| "not UTF-8")?;
     if text.is_empty() {
-        return Err("an empty JSON payload");
+        return Ok(None);
     }
-    Ok(text)
+    Ok(Some(text))
 }
 
 /// A UTF-16LE string as the blob names appear in a stream.
@@ -278,9 +279,15 @@ impl F3dFile {
         self.files.iter().find(|file| file.path == path)
     }
 
+    /// The bytes of the entry at `path`, if the archive holds one (a design segment's
+    /// `MetaStream.dat` and `BulkStream.dat` are read this way).
+    pub fn bytes_at(&self, path: &str) -> Option<&[u8]> {
+        self.entry(path).map(|file| file.bytes.as_slice())
+    }
+
     /// The JSON of the root `Properties.dat` (a u32 length, then JSON), if the file has one.
     pub fn properties(&self) -> Option<&str> {
-        parse_properties(&self.files.get(self.properties?)?.bytes).ok()
+        parse_properties(&self.files.get(self.properties?)?.bytes).ok().flatten()
     }
 
     /// The ASM body blobs, in the archive's order: the entry name, its GUID, whether it carries
@@ -426,6 +433,9 @@ mod tests {
         assert!(matches!(open(&short), Err(Error::Malformed { .. })));
         let absent = safe_zip::write(&[("other.dat", b"x")]).unwrap();
         assert_eq!(open(&absent).unwrap().properties(), None);
+        // A file that carries no properties: four zero bytes (real `Sample.f3d`).
+        let empty = safe_zip::write(&[("Properties.dat", &[0, 0, 0, 0])]).unwrap();
+        assert_eq!(open(&empty).unwrap().properties(), None);
     }
 
     /// A design stream naming one blob's `.smb` and `.smbh` under its component's name

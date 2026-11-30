@@ -47,17 +47,35 @@ use super::brep::{BSplineCurve, BSplineSurface, Body, Curve, P3, Surface, Transf
 ///
 /// The warnings are one line each: per edge that has no exact STEP curve, per face that is left
 /// out and why, and a summary per body that lost faces or could not be written at all.
+///
+/// The bodies-only form of [`bodies_to_step_with_hidden`]: `f3d_to_step` writes through that one,
+/// since a body the design hides must arrive hidden.
+#[allow(dead_code)]
 pub fn bodies_to_step(bodies: &[(&str, &Body)], title: &str) -> Result<(String, Vec<String>), String> {
+    let hidden = vec![false; bodies.len()];
+    bodies_to_step_with_hidden(bodies, &hidden, title)
+}
+
+/// [`bodies_to_step`], with the bodies the design hides named by `hidden` (one flag per body,
+/// `true`: hidden).
+///
+/// A hidden body is put in a `PRESENTATION_LAYER_ASSIGNMENT('Hidden', ...)` layer, and an
+/// `INVISIBILITY` record hides that layer — the shape our STEP reader turns into
+/// `ImportedBody::hidden`. The layer lists the hidden bodies' own solids, never the file's shared
+/// representation: a representation hides every body it holds.
+pub fn bodies_to_step_with_hidden(bodies: &[(&str, &Body)], hidden: &[bool], title: &str) -> Result<(String, Vec<String>), String> {
     if bodies.is_empty() {
         return Err("no bodies to write".into());
     }
     let mut w = StepWriter::default();
     let contexts = write_context(&mut w);
     let mut warnings: Vec<String> = Vec::new();
-    // The bodies written, in file order: their name, their item, and whether it is a solid.
-    let mut written: Vec<(String, u64, bool)> = Vec::new();
+    // The bodies written, in file order: their name, their item, whether it is a solid, and
+    // whether the design hides it.
+    let mut written: Vec<(String, u64, bool, bool)> = Vec::new();
     for (index, (name, body)) in bodies.iter().enumerate() {
         let name = if name.trim().is_empty() { format!("body {}", index + 1) } else { (*name).to_string() };
+        let hides = hidden.get(index).copied().unwrap_or(false);
         let place = match body.transform {
             None => Placement3::IDENTITY,
             Some(transform) => match Placement3::of(transform) {
@@ -77,18 +95,19 @@ pub fn bodies_to_step(bodies: &[(&str, &Body)], title: &str) -> Result<(String, 
                 None => continue,
             }
         };
-        written.push((name, solid, closed));
+        written.push((name, solid, closed, hides));
     }
     // One product for the whole file, written after every body it holds.
     if !written.is_empty() {
         let name = match written.as_slice() {
-            [(only, _, _)] => only.clone(),
+            [(only, _, _, _)] => only.clone(),
             _ if !title.trim().is_empty() => title.trim().to_string(),
             _ => "Part".to_string(),
         };
-        let items: Vec<u64> = written.iter().map(|(_, item, _)| *item).collect();
-        let all_closed = written.iter().all(|(_, _, closed)| *closed);
-        write_product(&mut w, &name, &items, all_closed, &contexts);
+        let items: Vec<u64> = written.iter().map(|(_, item, _, _)| *item).collect();
+        let hidden: Vec<bool> = written.iter().map(|(_, _, _, hidden)| *hidden).collect();
+        let all_closed = written.iter().all(|(_, _, closed, _)| *closed);
+        write_product(&mut w, &name, &items, &hidden, all_closed, &contexts);
     }
     Ok((w.file(title), warnings))
 }
@@ -225,7 +244,7 @@ fn write_context(w: &mut StepWriter) -> Contexts {
 /// a part of fifteen bodies would arrive as fifteen components. The bodies keep their own names
 /// through their brep labels (`MANIFOLD_SOLID_BREP('Bracket',…)`), which the reader prefers to the
 /// product name (`crates/kernel/src/step_in/mod.rs:56`).
-fn write_product(w: &mut StepWriter, name: &str, items: &[u64], closed: bool, contexts: &Contexts) {
+fn write_product(w: &mut StepWriter, name: &str, items: &[u64], hidden: &[bool], closed: bool, contexts: &Contexts) {
     let text = string(name);
     let product = w.fresh(format!("PRODUCT({text},{text},'',(#{product}))", product = contexts.product));
     let formation = w.fresh(format!("PRODUCT_DEFINITION_FORMATION('','',#{product})"));
@@ -236,6 +255,13 @@ fn write_product(w: &mut StepWriter, name: &str, items: &[u64], closed: bool, co
     let kind = if closed { "ADVANCED_BREP_SHAPE_REPRESENTATION" } else { "MANIFOLD_SURFACE_SHAPE_REPRESENTATION" };
     let representation = w.fresh(format!("{kind}({text},({}),#{context})", refs(items), context = contexts.geometry));
     w.fresh(format!("SHAPE_DEFINITION_REPRESENTATION(#{shape},#{representation})"));
+    // Hidden bodies go in a layer of their own, which an INVISIBILITY record hides: the layer
+    // names each hidden body's item, never this representation, which holds every body.
+    let hidden_items: Vec<u64> = items.iter().zip(hidden).filter(|(_, hide)| **hide).map(|(item, _)| *item).collect();
+    if !hidden_items.is_empty() {
+        let layer = w.fresh(format!("PRESENTATION_LAYER_ASSIGNMENT('Hidden','',({}))", refs(&hidden_items)));
+        w.fresh(format!("INVISIBILITY((#{layer}))"));
+    }
 }
 
 /// A surface written for a face, with what the face must say about it.
@@ -1489,5 +1515,31 @@ mod tests {
             let measured = measure(&body.body).expect("the body measures");
             assert!(rel(measured.volume, 1000.0) < 1e-9, "{name}: volume {} mm³", measured.volume);
         }
+    }
+
+    /// A hidden body becomes the `Hidden` layer, and our own STEP reader brings it in hidden: the
+    /// layer lists that body's solid alone, so the shown body stays shown.
+    #[test]
+    fn a_hidden_body_is_a_layer_and_the_reader_brings_it_in_hidden() {
+        let cube = cube();
+        let (text, warnings) =
+            bodies_to_step_with_hidden(&[("Shown", &cube), ("Hidden", &cube)], &[false, true], "two.step").expect("two bodies write");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        // The layer names the hidden body's own solid, never the representation that holds both.
+        let layer = text.split("PRESENTATION_LAYER_ASSIGNMENT('Hidden','',(").nth(1).expect("a Hidden layer");
+        let listed = &layer[..layer.find(')').expect("a closed item list")];
+        assert_eq!(listed.split(',').count(), 1, "one solid in the layer: {listed}");
+        let at = text.find("MANIFOLD_SOLID_BREP('Hidden'").expect("the hidden body's solid");
+        let line = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at];
+        assert_eq!(listed, line.trim_end_matches('='), "the layer lists the hidden solid itself");
+        assert!(text.contains("INVISIBILITY((#"), "{text}");
+        let imported = solidcraft_kernel::step_import_shared(&text).expect("the written text reads");
+        assert_eq!(imported.bodies.len(), 2, "{:?}", imported.warnings);
+        let hidden: Vec<(&str, bool)> = imported.bodies.iter().map(|body| (body.name.as_str(), body.hidden)).collect();
+        assert_eq!(hidden, vec![("Shown", false), ("Hidden", true)]);
+        // Without a hidden body there is no layer at all, which is what every other file writes.
+        let (plain, _) = write(&cube);
+        assert!(!plain.contains("PRESENTATION_LAYER_ASSIGNMENT"), "{plain}");
+        assert!(!plain.contains("INVISIBILITY"), "{plain}");
     }
 }
