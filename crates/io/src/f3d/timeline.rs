@@ -18,7 +18,10 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::{DesignParameter, Feature, FeatureOperation, NativeFeatureKind, ParameterValue};
+use cadmpeg_ir::features::{
+    BooleanOp, DesignParameter, ExtrudeDirection, ExtrudeExtent, Feature, FeatureOperation, LinearTermination, NativeFeatureKind, ParameterValue,
+    PlanarProfileRef, ProfileRef,
+};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::sketches::{OrderedMajorRadius, ReferenceLineDirection, SketchGeometryDefinition, SketchPlacement};
@@ -67,17 +70,25 @@ pub struct F3dParameter {
     pub unit: String,
     /// The evaluated number, where the value is one.
     pub value: Option<f64>,
+    /// The feature the parameter drives, by name: the dimension of a sketch, or the distance or
+    /// taper angle of an extrude. `None` for a parameter of the design itself.
+    pub owner: Option<String>,
 }
 
 /// One solved sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub struct F3dSketch {
+    /// The file's own identity for the sketch, which a feature's profile names.
+    pub id: String,
     /// The name the file gives the sketch, or `Sketch <n>`.
     pub name: String,
     /// The plane the sketch is drawn on, where the decode resolved it.
     pub plane: Option<F3dPlane>,
     /// The sketch's solved curves, in file order.
     pub curves: Vec<F3dCurve>,
+    /// The closed chains the file groups its curves into, each with the curves it runs through:
+    /// the outlines of the regions the sketch draws.
+    pub profiles: Vec<F3dLoop>,
     /// How many constraints hold the sketch, dimensional ones among them.
     pub constraints: usize,
     /// How many closed profiles the sketch holds.
@@ -92,12 +103,74 @@ pub struct F3dPlane {
     pub u_axis: [f64; 3],
 }
 
-/// One solved curve of a sketch.
+/// One closed chain of a sketch's profile: the curves it runs through, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct F3dLoop {
+    pub curves: Vec<F3dLoopCurve>,
+}
+
+/// One curve of a profile chain, and whether the chain runs against it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct F3dLoopCurve {
+    /// The identity the file gives the curve, which [`F3dCurve::id`] repeats.
+    pub curve: String,
+    pub reversed: bool,
+}
+
+/// One solved curve of a sketch.
+#[derive(Debug, Clone, PartialEq)]
 pub struct F3dCurve {
+    /// The identity the file gives the curve.
+    pub id: String,
     pub kind: F3dCurveKind,
     /// Construction geometry: the sketch draws it, the profile does not use it.
     pub construction: bool,
+    /// The solved geometry, in the sketch's own millimetre coordinates; `None` for a curve whose
+    /// kind this import does not draw (text, an external reference, source-native geometry).
+    pub geometry: Option<F3dCurveGeometry>,
+}
+
+/// The solved geometry of one sketch curve, in the sketch's own millimetre coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub enum F3dCurveGeometry {
+    Point {
+        at: [f64; 2],
+    },
+    Line {
+        start: [f64; 2],
+        end: [f64; 2],
+    },
+    Circle {
+        center: [f64; 2],
+        radius: f64,
+    },
+    /// Counter-clockwise from `start_angle` to `end_angle`, both in radians.
+    Arc {
+        center: [f64; 2],
+        radius: f64,
+        start_angle: f64,
+        end_angle: f64,
+    },
+    Ellipse {
+        center: [f64; 2],
+        major_angle: f64,
+        major_radius: f64,
+        minor_radius: f64,
+    },
+    /// A control spline: `poles` in parameter order, over `knots`, of `degree`. The poles carry
+    /// their weights, all `1` for a curve the file stores as a polynomial one.
+    Nurbs {
+        degree: usize,
+        knots: Vec<f64>,
+        poles: Vec<F3dPole>,
+    },
+}
+
+/// One control point of a NURBS curve, with its rational weight.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct F3dPole {
+    pub at: [f64; 2],
+    pub weight: f64,
 }
 
 /// What a sketch curve is, as the neutral model states it.
@@ -140,7 +213,7 @@ impl F3dCurveKind {
 }
 
 /// One feature of the file, in construction order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct F3dFeature {
     /// The name the file gives the feature; `Sketch 1`, `Extrude 2` and the like where it gives
     /// none, the ordinal being its place in the timeline.
@@ -153,6 +226,66 @@ pub struct F3dFeature {
     /// The bodies it produces or changes, by the file's identity.
     pub outputs: Vec<String>,
     pub status: F3dFeatureStatus,
+    /// What the feature builds: the neutral definition, where its family has one here.
+    pub definition: F3dFeatureDefinition,
+}
+
+/// What a feature builds, restated from its neutral definition.
+#[derive(Debug, Clone, PartialEq)]
+pub enum F3dFeatureDefinition {
+    /// A sketch drawn on its plane: [`F3dSketch::id`] names it.
+    Sketch {
+        sketch: String,
+    },
+    Extrude(F3dExtrude),
+    /// A family this import has no neutral definition for, or a feature with nothing to build.
+    None,
+}
+
+/// An extrude, as the file states it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct F3dExtrude {
+    /// The identity of the sketch whose profiles it sweeps ([`F3dSketch::id`]).
+    pub sketch: String,
+    /// Which of that sketch's profiles it sweeps.
+    pub profile: F3dProfileSel,
+    /// Distance travelled on the one side it has, in millimetres, positive.
+    pub distance: f64,
+    /// Whether it sweeps against the profile's normal.
+    pub reversed: bool,
+    pub operation: F3dOperation,
+}
+
+/// Which profiles of a sketch a feature sweeps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum F3dProfileSel {
+    /// Every profile of the sketch.
+    All,
+    /// The profiles at these zero-based positions in the sketch's own profile list.
+    Indices(Vec<u32>),
+    /// A selection this import cannot restate as profiles by position: why.
+    Unresolved { reason: String },
+}
+
+/// How an extrude combines with the bodies already there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum F3dOperation {
+    NewBody,
+    Join,
+    Cut,
+    Intersect,
+}
+
+impl F3dOperation {
+    /// The operation as the report spells it.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::NewBody => "new body",
+            Self::Join => "join",
+            Self::Cut => "cut",
+            Self::Intersect => "intersect",
+        }
+    }
 }
 
 /// The families a rebuild here can express today, and the ones it cannot.
@@ -271,7 +404,11 @@ pub fn f3d_timeline(bytes: &[u8], file: &str) -> Result<F3dTimeline, String> {
     features.extend(unread);
     features.sort_by_key(|feature| feature.ordinal);
     let mut timeline = F3dTimeline {
-        parameters: model.parameters.iter().map(parameter_of).collect(),
+        parameters: {
+            // A parameter names the feature it drives, by the name the timeline gives it.
+            let names: HashMap<&str, String> = model.features.iter().map(|feature| (feature.id.as_str(), name_of(feature))).collect();
+            model.parameters.iter().map(|parameter| parameter_of(parameter, &names)).collect()
+        },
         sketches: sketches_of(model),
         features,
         warnings: Vec::new(),
@@ -300,7 +437,7 @@ pub(crate) fn over_limit(count: usize, max: usize, file: &str, what: &str) -> Re
 }
 
 /// One parameter of the design.
-fn parameter_of(parameter: &DesignParameter) -> F3dParameter {
+fn parameter_of(parameter: &DesignParameter, names: &HashMap<&str, String>) -> F3dParameter {
     let (unit, value) = match &parameter.value {
         Some(ParameterValue::Length(length)) => ("mm".to_string(), Some(length.get())),
         Some(ParameterValue::Angle(angle)) => ("rad".to_string(), Some(angle.get())),
@@ -311,7 +448,8 @@ fn parameter_of(parameter: &DesignParameter) -> F3dParameter {
         // expression, which is kept as written.
         Some(ParameterValue::String(_)) | None => (String::new(), None),
     };
-    F3dParameter { name: parameter.name.clone(), expression: parameter.expression.clone(), unit, value }
+    let owner = parameter.owner.as_ref().map(|id| names.get(id.as_str()).cloned().unwrap_or_else(|| id.as_str().to_string()));
+    F3dParameter { name: parameter.name.clone(), expression: parameter.expression.clone(), unit, value, owner }
 }
 
 /// The design's sketches, each with its own curves and constraint count.
@@ -319,10 +457,13 @@ fn sketches_of(model: &Model) -> Vec<F3dSketch> {
     let mut curves: HashMap<&str, Vec<F3dCurve>> = HashMap::new();
     let mut constraints: HashMap<&str, usize> = HashMap::new();
     for entity in &model.sketch_entities {
-        curves
-            .entry(entity.sketch.as_str())
-            .or_default()
-            .push(F3dCurve { kind: curve_kind(entity.geometry.definition()), construction: entity.construction });
+        let (kind, geometry) = curve_of(entity.geometry.definition());
+        curves.entry(entity.sketch.as_str()).or_default().push(F3dCurve {
+            id: entity.id().as_str().to_string(),
+            kind,
+            construction: entity.construction,
+            geometry,
+        });
     }
     for constraint in &model.sketch_constraints {
         *constraints.entry(constraint.sketch.as_str()).or_default() += 1;
@@ -332,9 +473,17 @@ fn sketches_of(model: &Model) -> Vec<F3dSketch> {
         .iter()
         .zip(1u64..)
         .map(|(sketch, position)| F3dSketch {
+            id: sketch.id.as_str().to_string(),
             name: sketch.name.clone().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| format!("Sketch {position}")),
             plane: plane_of(&sketch.placement),
             curves: curves.remove(sketch.id.as_str()).unwrap_or_default(),
+            profiles: sketch
+                .profiles
+                .iter()
+                .map(|chain| F3dLoop {
+                    curves: chain.iter().map(|used| F3dLoopCurve { curve: used.entity.as_str().to_string(), reversed: used.reversed }).collect(),
+                })
+                .collect(),
             constraints: constraints.get(sketch.id.as_str()).copied().unwrap_or(0),
             profile_count: sketch.profiles.len(),
         })
@@ -348,22 +497,52 @@ fn plane_of(placement: &SketchPlacement) -> Option<F3dPlane> {
     Some(F3dPlane { origin: [origin.x, origin.y, origin.z], normal: [normal.x, normal.y, normal.z], u_axis: [u_axis.x, u_axis.y, u_axis.z] })
 }
 
-/// What one solved sketch entity is.
-fn curve_kind(definition: &SolvedGeometry) -> F3dCurveKind {
+/// What one solved sketch entity is, and the geometry a rebuild draws it from.
+fn curve_of(definition: &SolvedGeometry) -> (F3dCurveKind, Option<F3dCurveGeometry>) {
+    let point = |p: &FinitePoint2| uv(&p.get());
     match definition {
-        SketchGeometryDefinition::Point { .. } => F3dCurveKind::Point,
-        SketchGeometryDefinition::Line { .. } => F3dCurveKind::Line,
-        SketchGeometryDefinition::ReferenceLine { .. } => F3dCurveKind::ReferenceLine,
-        SketchGeometryDefinition::Circle { .. } => F3dCurveKind::Circle,
-        SketchGeometryDefinition::Arc { .. } => F3dCurveKind::Arc,
-        SketchGeometryDefinition::Ellipse { .. } => F3dCurveKind::Ellipse,
-        SketchGeometryDefinition::Hyperbola { .. } => F3dCurveKind::Hyperbola,
-        SketchGeometryDefinition::Parabola { .. } => F3dCurveKind::Parabola,
-        SketchGeometryDefinition::Nurbs { .. } => F3dCurveKind::Nurbs,
-        SketchGeometryDefinition::Text { .. } => F3dCurveKind::Text,
-        SketchGeometryDefinition::ExternalReference { .. } => F3dCurveKind::ExternalReference,
-        SketchGeometryDefinition::Native { native_kind } => F3dCurveKind::Native(native_kind.to_string()),
+        SketchGeometryDefinition::Point { position } => (F3dCurveKind::Point, Some(F3dCurveGeometry::Point { at: point(position) })),
+        SketchGeometryDefinition::Line { start, end } => (F3dCurveKind::Line, Some(F3dCurveGeometry::Line { start: point(start), end: point(end) })),
+        SketchGeometryDefinition::ReferenceLine { .. } => (F3dCurveKind::ReferenceLine, None),
+        SketchGeometryDefinition::Circle { center, radius } => {
+            (F3dCurveKind::Circle, Some(F3dCurveGeometry::Circle { center: point(center), radius: radius.get() }))
+        }
+        SketchGeometryDefinition::Arc { center, radius, start_angle, end_angle } => (
+            F3dCurveKind::Arc,
+            Some(F3dCurveGeometry::Arc { center: point(center), radius: radius.get(), start_angle: start_angle.get(), end_angle: end_angle.get() }),
+        ),
+        SketchGeometryDefinition::Ellipse { center, major_angle, radii, .. } => (
+            F3dCurveKind::Ellipse,
+            Some(F3dCurveGeometry::Ellipse {
+                center: point(center),
+                major_angle: major_angle.get(),
+                major_radius: radii.major().get(),
+                minor_radius: radii.minor().get(),
+            }),
+        ),
+        SketchGeometryDefinition::Hyperbola { .. } => (F3dCurveKind::Hyperbola, None),
+        SketchGeometryDefinition::Parabola { .. } => (F3dCurveKind::Parabola, None),
+        SketchGeometryDefinition::Nurbs { curve } => (F3dCurveKind::Nurbs, Some(nurbs_of(curve))),
+        SketchGeometryDefinition::Text { .. } => (F3dCurveKind::Text, None),
+        SketchGeometryDefinition::ExternalReference { .. } => (F3dCurveKind::ExternalReference, None),
+        SketchGeometryDefinition::Native { native_kind } => (F3dCurveKind::Native(native_kind.to_string()), None),
     }
+}
+
+/// A solved NURBS curve's degree, knots and weighted poles.
+fn nurbs_of(curve: &cadmpeg_ir::geometry::pcurve::PcurveNurbs) -> F3dCurveGeometry {
+    let weights = curve.weights().map(|weights| weights.into_iter().map(|weight| weight.get()).collect::<Vec<f64>>());
+    let poles = curve
+        .control_points()
+        .iter()
+        .enumerate()
+        .map(|(index, point)| F3dPole { at: uv(&point.get()), weight: weights.as_ref().and_then(|w| w.get(index).copied()).unwrap_or(1.0) })
+        .collect();
+    F3dCurveGeometry::Nurbs { degree: curve.degree() as usize, knots: curve.knots().as_slice().to_vec(), poles }
+}
+
+fn uv(p: &cadmpeg_ir::math::Point2) -> [f64; 2] {
+    [p.u, p.v]
 }
 
 /// The file's features in construction order, each classified.
@@ -377,6 +556,7 @@ fn features_of(model: &Model) -> Vec<F3dFeature> {
         .map(|feature| {
             let operation = feature.evaluation.definition().operation();
             let (kind, status) = classify(feature, operation);
+            let definition = definition_of(operation);
             F3dFeature {
                 name: name_of(feature),
                 ordinal: feature.ordinal,
@@ -384,6 +564,7 @@ fn features_of(model: &Model) -> Vec<F3dFeature> {
                 inputs: feature.dependencies.iter().map(|id| names.get(id.as_str()).cloned().unwrap_or_else(|| id.as_str().to_string())).collect(),
                 outputs: feature.evaluation.outputs().iter().map(|id| id.as_str().to_string()).collect(),
                 status,
+                definition,
             }
         })
         .collect();
@@ -391,6 +572,79 @@ fn features_of(model: &Model) -> Vec<F3dFeature> {
     // construction order, which the ordinal states.
     features.sort_by_key(|feature| feature.ordinal);
     features
+}
+
+/// What a feature builds, where this import has a neutral definition for its family.
+fn definition_of(operation: &FeatureOperation) -> F3dFeatureDefinition {
+    match operation {
+        FeatureOperation::Sketch { sketch } => match sketch.id() {
+            Some(id) => F3dFeatureDefinition::Sketch { sketch: id.as_str().to_string() },
+            None => F3dFeatureDefinition::None,
+        },
+        FeatureOperation::Extrude { profile, direction, extent, op, .. } => match extrude_of(profile, direction, extent, op) {
+            Some(extrude) => F3dFeatureDefinition::Extrude(extrude),
+            None => F3dFeatureDefinition::None,
+        },
+        _ => F3dFeatureDefinition::None,
+    }
+}
+
+/// An extrude's profile, distance, direction and operation, where they state one this rebuild can
+/// make: a profile by the sketch's own profile positions, one blind side, and a known operation.
+/// Anything else is `None`, and the rebuild then leaves the whole history to the import.
+fn extrude_of(profile: &ProfileRef, direction: &ExtrudeDirection, extent: &ExtrudeExtent, op: &BooleanOp) -> Option<F3dExtrude> {
+    let (sketch, profile) = match profile {
+        ProfileRef::Planar(PlanarProfileRef::Sketch(sketch)) => (sketch.as_str().to_string(), F3dProfileSel::All),
+        ProfileRef::Planar(PlanarProfileRef::SketchProfiles { sketch, profiles }) => {
+            (sketch.as_str().to_string(), F3dProfileSel::Indices(profiles.as_slice().to_vec()))
+        }
+        other => return Some(unresolved_extrude(format!("its profile is {}", profile_form(other)))),
+    };
+    let reversed = match direction {
+        ExtrudeDirection::ProfileNormal {} => false,
+        ExtrudeDirection::ReversedProfileNormal {} => true,
+        other => return Some(unresolved_extrude(format!("its direction is {}", direction_form(other)))),
+    };
+    let ExtrudeExtent::OneSided { side } = extent else {
+        return Some(unresolved_extrude("it travels on two sides, or symmetrically".to_string()));
+    };
+    let LinearTermination::Blind { length } = &side.termination else {
+        return Some(unresolved_extrude("its side does not end at a blind distance".to_string()));
+    };
+    let operation = match op {
+        BooleanOp::NewBody => F3dOperation::NewBody,
+        BooleanOp::Join => F3dOperation::Join,
+        BooleanOp::Cut => F3dOperation::Cut,
+        BooleanOp::Intersect => F3dOperation::Intersect,
+        BooleanOp::Unresolved => return Some(unresolved_extrude("its operation is unresolved".to_string())),
+    };
+    Some(F3dExtrude { sketch, profile, distance: length.get(), reversed, operation })
+}
+
+/// An extrude whose profile or extent this import cannot restate: the sketch it names is kept, the
+/// profile is [`F3dProfileSel::Unresolved`], and the reason says what was not mapped.
+fn unresolved_extrude(reason: String) -> F3dExtrude {
+    F3dExtrude {
+        sketch: String::new(),
+        profile: F3dProfileSel::Unresolved { reason },
+        distance: 0.0,
+        reversed: false,
+        operation: F3dOperation::NewBody,
+    }
+}
+
+/// The wire name of a profile reference, for a reason line.
+fn profile_form(profile: &ProfileRef) -> String {
+    let form = serde_json::to_value(profile).ok();
+    let kind = form.as_ref().and_then(|value| value.get("kind")).and_then(|kind| kind.as_str()).unwrap_or("unread");
+    kind.replace('_', " ")
+}
+
+/// The wire name of a direction, for a reason line.
+fn direction_form(direction: &ExtrudeDirection) -> String {
+    let form = serde_json::to_value(direction).ok();
+    let kind = form.as_ref().and_then(|value| value.get("kind")).and_then(|kind| kind.as_str()).unwrap_or("unread");
+    kind.replace('_', " ")
 }
 
 /// The design's timeline items as the file lists them, by ordinal: the record index of each, in
@@ -422,6 +676,7 @@ fn unread_items(read: &[F3dFeature], items: &[u64]) -> Vec<F3dFeature> {
             status: F3dFeatureStatus::Unsupported {
                 reason: format!("the file's timeline lists an item here and the decode read no neutral definition for it (record {record})"),
             },
+            definition: F3dFeatureDefinition::None,
         })
         .collect()
 }

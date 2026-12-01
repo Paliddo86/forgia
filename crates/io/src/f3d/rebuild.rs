@@ -1,0 +1,764 @@
+// SPDX-License-Identifier: MIT
+//! A `.f3d` file's decoded history rebuilt as SolidCraft features, and measured against the body
+//! the file's own body map selects.
+//!
+//! [`super::timeline`] reads the file's parameters, solved sketches and features; this module turns
+//! them into a [`Document`] with one feature per timeline item, in the file's construction order —
+//! a [`FeatureKind::Sketch`] per sketch, a [`FeatureKind::Extrude`] per extrude, with the file's
+//! operation (new body, join, cut, intersect) and its blind distance.
+//!
+//! The rebuild is **all or nothing** ([`f3d_native_design`]): a feature this import cannot make, or
+//! a rebuilt body that does not measure up to the file's own, refuses the whole history with the
+//! reason. A history that was only partly rebuilt would leave a native prefix no feature governs,
+//! which is the dead branch this import must never produce; the caller then imports the file's
+//! body whole instead ([`super::f3d_bodies`]).
+//!
+//! A feature's parameters drive it: the file's `d3` is the distance of the extrude that names it,
+//! so a design opened here changes with its parameters like the file does.
+
+use std::collections::HashMap;
+
+use solidcore_record::{Plane, Vec2, Vec3};
+use solidcraft_doc::sketch::{CurveKind, Sketch};
+use solidcraft_doc::{Direction, Document, Expr, Extent, ExtrudeConvention, FeatureKind, Operation, PlaneRef, ProfileSel, SketchId};
+use solidcraft_geom::prelude::*;
+use solidcraft_kernel::measure;
+
+use super::timeline::{F3dCurveGeometry, F3dExtrude, F3dFeatureDefinition, F3dLoop, F3dOperation, F3dPlane, F3dProfileSel, F3dSketch, F3dTimeline};
+
+/// A volume may differ from the file's by this share and still be the same part.
+const VOLUME_SHARE: f64 = 1e-3;
+
+/// A bounding box corner and a centre of mass may differ by this much (mm).
+const POSITION_MM: f64 = 1e-2;
+
+/// A body rebuilt from a `.f3d` history, with what each feature measured.
+#[derive(Debug)]
+pub struct F3dNativeDesign {
+    /// The design to open: the file's sketches and the operations on them, in its order.
+    pub doc: Document,
+    /// What each feature came to, in construction order.
+    pub features: Vec<F3dRebuiltFeature>,
+    /// The body the design ends with.
+    pub body: F3dMetric,
+    /// What came over only in part, one line each.
+    pub warnings: Vec<String>,
+}
+
+/// A history this rebuild did not take: nothing of it is native, so the file's body imports whole.
+#[derive(Debug)]
+pub struct F3dRebuildRefusal {
+    /// What each feature came to before the history was refused.
+    pub features: Vec<F3dRebuiltFeature>,
+    /// Why it was refused, one line each.
+    pub reasons: Vec<String>,
+}
+
+impl F3dRebuildRefusal {
+    /// The refusal as the lines a report reads.
+    pub fn report(&self) -> String {
+        let mut report = String::new();
+        for feature in &self.features {
+            let line = match &feature.status {
+                F3dRebuiltStatus::Built => format!("{} — built", feature.name),
+                F3dRebuiltStatus::NotBuilt { reason } => format!("{} — not built: {reason}", feature.name),
+            };
+            report.push_str(&line);
+            report.push('\n');
+        }
+        for reason in &self.reasons {
+            report.push_str(&format!("the history is not rebuilt: {reason}\n"));
+        }
+        report
+    }
+}
+
+/// What became of one feature of the history.
+#[derive(Debug)]
+pub struct F3dRebuiltFeature {
+    pub name: String,
+    pub kind: String,
+    pub status: F3dRebuiltStatus,
+    /// The body the history ends with once this feature has run, where it built.
+    pub body: Option<F3dMetric>,
+}
+
+/// Whether a feature built.
+#[derive(Debug)]
+pub enum F3dRebuiltStatus {
+    Built,
+    NotBuilt { reason: String },
+}
+
+/// A body as the metric check sees it: what the file's body and the rebuilt one are compared on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct F3dMetric {
+    pub name: String,
+    pub volume: f64,
+    pub area: f64,
+    pub bbox_min: [f64; 3],
+    pub bbox_max: [f64; 3],
+    pub centroid: [f64; 3],
+    pub faces: usize,
+    pub closed: bool,
+}
+
+impl F3dMetric {
+    /// Measure a body. `closed` is the kernel's own verdict on it, which a body carries differently
+    /// from a measurement ([`solidcraft_kernel::validation::failing_check`]).
+    pub fn of(name: &str, body: &solidcraft_doc::kernel::Body, closed: bool) -> Result<F3dMetric, String> {
+        let m = measure(body).map_err(|e| format!("{name} does not measure: {e}"))?;
+        let (lo, hi) = (m.bbox.min, m.bbox.max);
+        let c = m.centroid;
+        Ok(F3dMetric {
+            name: name.to_string(),
+            volume: m.volume,
+            area: m.area,
+            bbox_min: [lo.x, lo.y, lo.z],
+            bbox_max: [hi.x, hi.y, hi.z],
+            centroid: [c.x, c.y, c.z],
+            faces: m.faces,
+            closed,
+        })
+    }
+
+    /// Why `self` is not the same part as `reference`, or `Ok` when it is: volume within
+    /// [`VOLUME_SHARE`], each bounding-box corner and the centre of mass within [`POSITION_MM`],
+    /// the same face count, and both closed.
+    pub fn check_against(&self, reference: &F3dMetric) -> Result<(), String> {
+        let mut wrong = Vec::new();
+        if !self.closed {
+            wrong.push("it is not a closed solid".to_string());
+        }
+        let share = (self.volume - reference.volume).abs() / reference.volume.abs().max(1.0);
+        if share > VOLUME_SHARE {
+            wrong.push(format!("its volume is {:.3} mm³ against the file's {:.3} ({:+.3}%)", self.volume, reference.volume, share * 100.0));
+        }
+        let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b.iter()).all(|(a, b)| (a - b).abs() <= POSITION_MM);
+        if !near(self.bbox_min, reference.bbox_min) || !near(self.bbox_max, reference.bbox_max) {
+            wrong.push(format!(
+                "its box is {:?}…{:?} against the file's {:?}…{:?}",
+                self.bbox_min, self.bbox_max, reference.bbox_min, reference.bbox_max
+            ));
+        }
+        if !near(self.centroid, reference.centroid) {
+            wrong.push(format!("its centre of mass is {:?} against the file's {:?}", self.centroid, reference.centroid));
+        }
+        if self.faces != reference.faces {
+            wrong.push(format!("it has {} face(s) against the file's {}", self.faces, reference.faces));
+        }
+        if wrong.is_empty() {
+            return Ok(());
+        }
+        Err(wrong.join("; "))
+    }
+}
+
+/// Rebuild a decoded history as a [`Document`], and check the body it ends with against the body the
+/// file's own body map selects (`reference`, measured by the caller from the file's geometry).
+///
+/// `Ok` only when **every** feature built and the body measures up to the reference (see
+/// [`F3dMetric::check_against`]). Anything else — a family this import does not make, a profile it
+/// cannot select, a body that differs — is `Err` with what each feature came to and why the history
+/// was refused, and the caller imports the file's body whole instead.
+pub fn f3d_native_design(timeline: &F3dTimeline, reference: &[F3dMetric]) -> Result<F3dNativeDesign, F3dRebuildRefusal> {
+    if reference.len() != 1 {
+        return Err(F3dRebuildRefusal {
+            features: Vec::new(),
+            reasons: vec![format!("the file's body map selects {} bodies, and this import rebuilds one", reference.len())],
+        });
+    }
+    // The features are measured even when one of them stopped the build: the refusal says what each
+    // one came to, and the ones the stop cut off are the ones that did not build.
+    let (doc, warnings, refused) = build(timeline, &reference[0].name);
+    let features = measure_each(&doc, timeline);
+    if let Some(reason) = refused {
+        return Err(F3dRebuildRefusal { features, reasons: vec![reason] });
+    }
+    let built = features.iter().all(|feature| matches!(feature.status, F3dRebuiltStatus::Built));
+    if !built {
+        let reasons = features
+            .iter()
+            .filter_map(|feature| match &feature.status {
+                F3dRebuiltStatus::NotBuilt { reason } => Some(format!("{}: {reason}", feature.name)),
+                F3dRebuiltStatus::Built => None,
+            })
+            .collect();
+        return Err(F3dRebuildRefusal { features, reasons });
+    }
+    let bodies = match evaluate(&doc) {
+        Ok(bodies) => bodies,
+        Err(reason) => return Err(F3dRebuildRefusal { features, reasons: vec![reason] }),
+    };
+    let body = match bodies.as_slice() {
+        [body] => body.clone(),
+        other => {
+            return Err(F3dRebuildRefusal {
+                features,
+                reasons: vec![format!("the history ends with {} bodies where the file's body map names one", other.len())],
+            });
+        }
+    };
+    let measured = match F3dMetric::of(&reference[0].name, &body, closed(&body)) {
+        Ok(measured) => measured,
+        Err(reason) => return Err(F3dRebuildRefusal { features, reasons: vec![reason] }),
+    };
+    let verdict = measured.check_against(&reference[0]);
+    if let Err(reason) = verdict {
+        return Err(F3dRebuildRefusal { features, reasons: vec![reason] });
+    }
+    Ok(F3dNativeDesign { doc, features, body: measured, warnings })
+}
+
+/// Whether the kernel takes a body as a closed solid: its check passing is what `closed` means for
+/// a body this design made (an imported body carries the flag its reader set instead).
+fn closed(body: &solidcraft_doc::kernel::Body) -> bool {
+    matches!(solidcraft_kernel::failing_check(body), Ok(None))
+}
+
+/// The body each feature leaves, measured: the history rebuilt up to and including that feature.
+fn measure_each(doc: &Document, timeline: &F3dTimeline) -> Vec<F3dRebuiltFeature> {
+    let mut features = Vec::new();
+    let mut made = 0usize;
+    for feature in &timeline.features {
+        let built = !matches!(feature.definition, F3dFeatureDefinition::None);
+        if built {
+            made += 1;
+        }
+        let mut prefix = doc.clone();
+        prefix.features.truncate(made);
+        // A sketch builds no body of its own: what it comes to is the geometry the features after it
+        // sweep, so it is built as soon as its curves are.
+        let sketch = matches!(feature.kind, super::timeline::F3dFeatureKind::Sketch);
+        let (status, body) = if !built {
+            (F3dRebuiltStatus::NotBuilt { reason: format!("this import has no rebuild for {} yet", feature.kind.as_str()) }, None)
+        } else if made > doc.features.len() {
+            // The build stopped at an earlier feature: this one is not in the design at all.
+            (F3dRebuiltStatus::NotBuilt { reason: "the history was refused at an earlier feature".to_string() }, None)
+        } else if sketch {
+            (F3dRebuiltStatus::Built, None)
+        } else {
+            let swept = evaluate(&prefix).and_then(|bodies| match bodies.last() {
+                Some(body) => F3dMetric::of(&feature.name, body, closed(body)).map(Some),
+                None => Ok(None),
+            });
+            match swept {
+                Ok(body) => (F3dRebuiltStatus::Built, body),
+                Err(reason) => (F3dRebuiltStatus::NotBuilt { reason }, None),
+            }
+        };
+        features.push(F3dRebuiltFeature { name: feature.name.clone(), kind: feature.kind.as_str().to_string(), status, body });
+    }
+    features
+}
+
+/// Bodies the document builds, in its order.
+fn evaluate(doc: &Document) -> Result<Vec<solidcraft_doc::kernel::Body>, String> {
+    let mut model = solidcraft_doc::Model::new();
+    model.evaluate(doc);
+    if let Some(r) = model.results.iter().find(|r| r.error.is_some()) {
+        return Err(format!("{}: {}", r.name, r.error.clone().unwrap_or_default()));
+    }
+    Ok(model.state().bodies.iter().map(|b| b.body.clone()).collect())
+}
+
+/// The design a decoded history makes, as far as it goes, and why it stops there: its parameters,
+/// its sketches, and the operations on them. `body` is the name the file's own body map gives the
+/// body the history ends with. The document holds the features before the one that stopped it, so
+/// the refusal can say what each of them came to.
+fn build(timeline: &F3dTimeline, body: &str) -> (Document, Vec<String>, Option<String>) {
+    let mut doc = Document::new("f3d");
+    let mut warnings = Vec::new();
+    let refused = fill(&mut doc, &mut warnings, timeline, body).err();
+    (doc, warnings, refused)
+}
+
+/// The features of `timeline` into `doc`, in its order, warning as it goes, and why it stopped.
+fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, body: &str) -> Result<(), String> {
+    for parameter in &timeline.parameters {
+        // The file's own name and expression, so the design changes with the file's parameters.
+        doc.set_param(&parameter.name, &parameter.expression, None, Some("the .f3d file's parameter"))
+            .map_err(|e| format!("the file's parameter {} cannot be a SolidCraft parameter: {e}", parameter.name))?;
+    }
+    let distances = distances_of(timeline);
+    let mut sketches: HashMap<&str, SketchId> = HashMap::new();
+    let mut curve_ids: HashMap<&str, HashMap<String, String>> = HashMap::new();
+    let mut sketch_regions: HashMap<&str, Regions> = HashMap::new();
+    for feature in &timeline.features {
+        match &feature.definition {
+            F3dFeatureDefinition::Sketch { sketch } => {
+                let source = timeline
+                    .sketches
+                    .iter()
+                    .find(|candidate| candidate.id == *sketch)
+                    .ok_or_else(|| format!("{} names a sketch the decode did not read", feature.name))?;
+                let (built, ids, built_warnings) = sketch_of(source)?;
+                warnings.extend(built_warnings);
+                let regions = regions_of(&built);
+                warnings.extend(regions.notes.iter().map(|note| format!("{}: {note}", source.name)));
+                let id = add(doc, FeatureKind::Sketch { plane: plane_of(source.plane.as_ref())?, sketch: built }, &feature.name)?;
+                sketches.insert(source.id.as_str(), SketchId(id));
+                curve_ids.insert(source.id.as_str(), ids);
+                sketch_regions.insert(source.id.as_str(), regions);
+            }
+            F3dFeatureDefinition::Extrude(extrude) => {
+                let sketch =
+                    *sketches.get(extrude.sketch.as_str()).ok_or_else(|| format!("{} sweeps a sketch that is not before it", feature.name))?;
+                let source = timeline
+                    .sketches
+                    .iter()
+                    .find(|candidate| candidate.id == extrude.sketch)
+                    .ok_or_else(|| format!("{} sweeps a sketch the decode did not read", feature.name))?;
+                let ids = curve_ids.get(extrude.sketch.as_str()).ok_or_else(|| format!("{} sweeps a sketch with no curves", feature.name))?;
+                let profiles = profiles_of(&extrude.profile, source, ids).map_err(|reason| format!("{}: {reason}", feature.name))?;
+                // A sketch swept whole is swept over the regions it draws, less the folds of them.
+                let profiles = if matches!(profiles, ProfileSel::All) {
+                    let regions = sketch_regions.get(extrude.sketch.as_str());
+                    match regions.map(Regions::selection) {
+                        Some(selection) => selection.map_err(|reason| format!("{}: {reason}", feature.name))?,
+                        None => profiles,
+                    }
+                } else {
+                    profiles
+                };
+                let kind = FeatureKind::Extrude {
+                    sketch,
+                    profiles,
+                    extent: extent_of(extrude, distances.get(feature.name.as_str()).copied()),
+                    operation: operation_of(extrude.operation),
+                    targets: Vec::new(),
+                    thin: None,
+                };
+                let id = add(doc, kind, &feature.name)?;
+                if extrude.operation == F3dOperation::NewBody
+                    && let Some(made) = doc.feature_mut(id)
+                {
+                    made.body_names = vec![body.to_string()];
+                }
+            }
+            F3dFeatureDefinition::None => return Err(format!("{}: this import has no rebuild for {} yet", feature.name, feature.kind.as_str())),
+        }
+    }
+    Ok(())
+}
+
+/// The regions a sketch draws, less the folds of them: the closed loops the sketch's own curves make,
+/// and how many the region finder read as loops of one curve twice (`["c2", "c2", "c3"]`), which are
+/// the finder folding a curve back over its neighbour rather than a region the sketch draws.
+struct Regions {
+    /// The outer loop of each region, by the sketch's own curve names.
+    loops: Vec<Vec<String>>,
+    /// How many regions were folds and are not loops.
+    folds: usize,
+    /// What the sketch's regions came to, for the report.
+    notes: Vec<String>,
+}
+
+impl Regions {
+    /// The regions as the profile an extrude sweeps: [`ProfileSel::Curves`], or the reason there is
+    /// nothing left to sweep. A sketch that draws regions that are not folds keeps [`ProfileSel::All`]
+    /// (its own region list), so nothing changes for a sketch this import reads as drawn.
+    fn selection(&self) -> Result<ProfileSel, String> {
+        if self.folds == 0 {
+            return Ok(ProfileSel::All);
+        }
+        if self.loops.is_empty() {
+            return Err(format!(
+                "the sketch draws no profile: all {} region(s) it finds are folds of its own curves (one curve listed twice)",
+                self.folds
+            ));
+        }
+        Ok(ProfileSel::Curves { loops: self.loops.clone() })
+    }
+}
+
+/// The regions `built` draws, with the folds among them counted: a region whose outer loop (or a
+/// hole's) names the same curve more than once is one the region finder folded, not one the file
+/// draws, so it is no profile an extrude can sweep.
+fn regions_of(built: &Sketch) -> Regions {
+    let found = solidcraft_sketch::find_profiles(built);
+    let mut loops = Vec::new();
+    let mut folds = 0;
+    for profile in &found {
+        if repeats_a_curve(&profile.outer_curves) || profile.hole_curves.iter().any(|hole| repeats_a_curve(hole)) {
+            folds += 1;
+            continue;
+        }
+        loops.push(profile.outer_curves.clone());
+    }
+    let notes = if folds == 0 {
+        Vec::new()
+    } else {
+        vec![format!("{} region(s) read, {folds} of them folds of one curve, {} kept", found.len(), loops.len())]
+    };
+    Regions { loops, folds, notes }
+}
+
+/// `true` when a loop names one curve more than once: the region finder folded a curve over its
+/// neighbour there, so the loop encloses no region the sketch draws.
+fn repeats_a_curve(loop_curves: &[String]) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    loop_curves.iter().any(|curve| !seen.insert(curve))
+}
+
+/// The parameter that states each extrude's distance: the first length parameter the feature owns,
+/// which is the file's own order (`d3` for `Extrude 1`, `d9` for `Extrude 3`).
+fn distances_of(timeline: &F3dTimeline) -> HashMap<&str, (&str, f64)> {
+    let mut distances: HashMap<&str, (&str, f64)> = HashMap::new();
+    for parameter in &timeline.parameters {
+        let Some(owner) = parameter.owner.as_deref() else { continue };
+        if parameter.unit == "mm" {
+            distances.entry(owner).or_insert((parameter.name.as_str(), parameter.value.unwrap_or(0.0)));
+        }
+    }
+    distances
+}
+
+/// The extent of an extrude: one blind side, along the profile's normal or against it.
+///
+/// The file states an extrude's side twice: the direction of the feature, and the sign of the
+/// parameter it stores its distance in (`d5` is `-17.00 mm` where the feature says reversed). Its
+/// number is what the design carries, so it drives the distance as it stands, sign included; the
+/// direction says the side only where that number has no sign to say it with.
+fn extent_of(extrude: &F3dExtrude, distance: Option<(&str, f64)>) -> Extent {
+    // A distance the file names as a parameter travels with it; one it states outright is a number.
+    let signed = distance.map_or(extrude.distance, |(_, value)| value);
+    let distance = match distance {
+        Some((name, _)) => Expr::from(name),
+        None => Expr::from(format!("{} mm", round(extrude.distance)).as_str()),
+    };
+    Extent {
+        distance,
+        convention: ExtrudeConvention::LegacyPerSide,
+        direction: if extrude.reversed && signed > 0.0 { Direction::Negative } else { Direction::Positive },
+        distance2: None,
+        start_offset: None,
+        through_all: false,
+        taper: None,
+        to: None,
+        to_offset: None,
+        from: None,
+        second_follows_first: false,
+        corner: None,
+        to_body_apart: false,
+        from_level: false,
+        picked_placements: Vec::new(),
+        one_sided_direction: None,
+    }
+}
+
+/// Which profiles of its sketch an extrude sweeps.
+///
+/// The file states a selection as positions in its own profile list, which is a list of *chains*:
+/// the outline of the region it draws, and the chains inside it that bound its holes. A sketch whose
+/// curves nest draws two profiles here — the region and the island inside it — so the file's
+/// selection is restated by the curves of each region's outline ([`ProfileSel::Curves`]), which
+/// finds that region and its holes on every evaluation. A sketch with one chain draws one region:
+/// everything it draws is the same thing the file means.
+fn profiles_of(profile: &F3dProfileSel, source: &F3dSketch, ids: &HashMap<String, String>) -> Result<ProfileSel, String> {
+    let chosen: Vec<&F3dLoop> = match profile {
+        F3dProfileSel::Unresolved { reason } => return Err(format!("its profiles are not stated as profile positions: {reason}")),
+        F3dProfileSel::All => outlines(source),
+        F3dProfileSel::Indices(indices) => {
+            let mut chosen = Vec::new();
+            for index in indices {
+                chosen
+                    .push(source.profiles.get(*index as usize).ok_or_else(|| format!("it sweeps profile {index}, which the sketch does not have"))?);
+            }
+            chosen
+        }
+    };
+    if chosen.is_empty() || source.profiles.len() == 1 {
+        return Ok(ProfileSel::All);
+    }
+    let mut loops = Vec::with_capacity(chosen.len());
+    for chain in chosen {
+        let mut loop_ids = Vec::with_capacity(chain.curves.len());
+        for used in &chain.curves {
+            loop_ids
+                .push(ids.get(&used.curve).cloned().ok_or_else(|| format!("its profile names a curve the sketch does not draw ({})", used.curve))?);
+        }
+        loops.push(loop_ids);
+    }
+    Ok(ProfileSel::Curves { loops })
+}
+
+/// The chains of a sketch that are not inside another: one per region it draws.
+fn outlines(source: &F3dSketch) -> Vec<&F3dLoop> {
+    let geometry: HashMap<&str, &F3dCurveGeometry> =
+        source.curves.iter().filter_map(|curve| Some((curve.id.as_str(), curve.geometry.as_ref()?))).collect();
+    let polygons: Vec<Vec<Vec2>> = source.profiles.iter().map(|chain| polygon_of(chain, &geometry)).collect();
+    source
+        .profiles
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !polygons.iter().enumerate().any(|(j, other)| j != *i && contains(other, &polygons[*i])))
+        .map(|(_, chain)| chain)
+        .collect()
+}
+
+/// A chain as the polygon its curves run around, sampled: enough points to say what lies inside it.
+fn polygon_of(chain: &F3dLoop, geometry: &HashMap<&str, &F3dCurveGeometry>) -> Vec<Vec2> {
+    chain.curves.iter().filter_map(|used| geometry.get(used.curve.as_str())).flat_map(|geometry| samples_of(geometry)).collect()
+}
+
+/// Points along a curve, in sketch coordinates: a polygon where enough of them are taken to tell
+/// what lies inside the chain, which is all a nesting test needs.
+fn samples_of(geometry: &F3dCurveGeometry) -> Vec<Vec2> {
+    const AROUND: usize = 32;
+    let around = |center: [f64; 2], radius: f64, from: f64, to: f64| -> Vec<Vec2> {
+        let c = Vec2::from(center);
+        (0..=AROUND)
+            .map(|i| {
+                c + Vec2::new((from + (to - from) * i as f64 / AROUND as f64).cos(), (from + (to - from) * i as f64 / AROUND as f64).sin()) * radius
+            })
+            .collect()
+    };
+    match geometry {
+        F3dCurveGeometry::Point { at } => vec![Vec2::from(*at)],
+        F3dCurveGeometry::Line { start, end } => vec![Vec2::from(*start), Vec2::from(*end)],
+        F3dCurveGeometry::Circle { center, radius } => around(*center, *radius, 0.0, std::f64::consts::TAU),
+        F3dCurveGeometry::Arc { center, radius, start_angle, end_angle } => around(*center, *radius, *start_angle, *end_angle),
+        F3dCurveGeometry::Ellipse { center, major_angle, major_radius, .. } => {
+            around(*center, *major_radius, *major_angle, *major_angle + std::f64::consts::TAU)
+        }
+        // A spline's control points stand in for it: a nesting test needs the shape it runs around,
+        // not the curve it draws, and the points lie no further from it than the ink does.
+        F3dCurveGeometry::Nurbs { poles, .. } => poles.iter().map(|pole| Vec2::from(pole.at)).collect(),
+    }
+}
+
+/// `true` when most of `inner`'s points lie inside `outer`: the chain `inner` bounds a hole.
+fn contains(outer: &[Vec2], inner: &[Vec2]) -> bool {
+    if outer.len() < 3 || inner.is_empty() {
+        return false;
+    }
+    let inside = inner.iter().filter(|point| inside_polygon(outer, **point)).count();
+    inside * 2 > inner.len()
+}
+
+/// Even-odd point-in-polygon.
+fn inside_polygon(polygon: &[Vec2], point: Vec2) -> bool {
+    let mut inside = false;
+    let mut j = polygon.len() - 1;
+    for i in 0..polygon.len() {
+        let (a, b) = (polygon[i], polygon[j]);
+        if (a.y > point.y) != (b.y > point.y) && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+fn operation_of(operation: F3dOperation) -> Operation {
+    match operation {
+        F3dOperation::NewBody => Operation::NewBody,
+        F3dOperation::Join => Operation::Join,
+        F3dOperation::Cut => Operation::Cut,
+        F3dOperation::Intersect => Operation::Intersect,
+    }
+}
+
+/// The plane a sketch is drawn on.
+fn plane_of(plane: Option<&F3dPlane>) -> Result<PlaneRef, String> {
+    let Some(plane) = plane else { return Err("a sketch's plane was not resolved".to_string()) };
+    let (origin, normal, u) = (Vec3::from(plane.origin), Vec3::from(plane.normal), Vec3::from(plane.u_axis));
+    let plane = Plane::new(origin, u, normal.cross(u)).ok_or_else(|| "a sketch's plane is degenerate".to_string())?;
+    Ok(if near(&plane, &Plane::XY, 1e-9) { PlaneRef::Origin { name: "XY".into() } } else { PlaneRef::Custom { plane } })
+}
+
+fn near(a: &Plane, b: &Plane, tolerance: f64) -> bool {
+    let close = |p: Vec3, q: Vec3| (p - q).len() <= tolerance;
+    close(a.origin, b.origin) && close(a.x, b.x) && close(a.y, b.y)
+}
+
+/// The sketches a document feature and its name, numbered when the file's own name is taken.
+fn add(doc: &mut Document, kind: FeatureKind, name: &str) -> Result<u64, String> {
+    let free = if doc.name_clash(&kind, name) { solidcraft_doc::copy_name(name, |n| doc.name_clash(&kind, n)) } else { name.to_string() };
+    doc.add_feature(kind, Some(&free)).map_err(|e| format!("{name}: {e}"))
+}
+
+/// A decoded sketch as our own sketch: its solved curves and the points they share.
+///
+/// The points two curves share are the ones the file's own chains join: a chain runs curve by
+/// curve, so the end one curve leaves at is the end the next one starts from. Sharing them — and
+/// only them — closes each chain exactly, and leaves a curve no chain runs through standing on its
+/// own points instead of being dragged onto whichever chain point happens to lie within a
+/// welding distance: this file's arcs cross the profile a few hundredths of a millimetre from it.
+fn sketch_of(source: &F3dSketch) -> Result<(Sketch, HashMap<String, String>, Vec<String>), String> {
+    let mut built = Sketch::new();
+    let mut ids: HashMap<String, String> = HashMap::new();
+    let mut warnings = Vec::new();
+    let joins = joins_of(source);
+    let mut sets = chain_sets(&joins);
+    // Which of a curve's two ends a chain joins, read from the sets rather than from the joins: the
+    // end a curve is entered at is the join's other side, and it is as much one point as the end it
+    // leaves at.
+    let mut joined_ends: HashMap<String, (bool, bool)> = HashMap::new();
+    for (curve, end) in sets.keys() {
+        let ends = joined_ends.entry(curve.clone()).or_insert((false, false));
+        if *end {
+            ends.1 = true;
+        } else {
+            ends.0 = true;
+        }
+    }
+    let mut shared: HashMap<(String, bool), usize> = HashMap::new();
+    let mut endpoint = |built: &mut Sketch, curve: &str, end: bool, at: Vec2| -> Result<usize, String> {
+        let root = chain_root(&mut sets, &(curve.to_string(), end));
+        if let Some(index) = shared.get(&root) {
+            return Ok(*index);
+        }
+        let index = built.add_point(at, None).map_err(|e| format!("{}: {e}", source.name))?;
+        shared.insert(root, index);
+        Ok(index)
+    };
+    let point = |built: &mut Sketch, at: Vec2| -> Result<usize, String> { built.add_point(at, None).map_err(|e| format!("{}: {e}", source.name)) };
+    for curve in &source.curves {
+        let Some(geometry) = &curve.geometry else {
+            return Err(format!("{}: a {} curve has no geometry this import draws", source.name, curve.kind.as_str()));
+        };
+        let id = curve.id.as_str();
+        // A curve no chain of the file runs through is drawn but is not part of any profile.
+        let (joins_start, joins_end) = joined_ends.get(id).copied().unwrap_or((false, false));
+        let kind = match geometry {
+            // A point on its own is a locus for a dimension, not something the sketch draws.
+            F3dCurveGeometry::Point { .. } => continue,
+            F3dCurveGeometry::Line { start, end } => {
+                let a = if joins_start { endpoint(&mut built, id, false, Vec2::from(*start))? } else { point(&mut built, Vec2::from(*start))? };
+                let b = if joins_end { endpoint(&mut built, id, true, Vec2::from(*end))? } else { point(&mut built, Vec2::from(*end))? };
+                CurveKind::Line { a, b }
+            }
+            F3dCurveGeometry::Circle { center, radius } => CurveKind::Circle { c: point(&mut built, Vec2::from(*center))?, r: *radius },
+            F3dCurveGeometry::Arc { center, radius, start_angle, end_angle } => {
+                let c = Vec2::from(*center);
+                let at = |angle: f64| c + Vec2::new(angle.cos(), angle.sin()) * *radius;
+                let a = if joins_start { endpoint(&mut built, id, false, at(*start_angle))? } else { point(&mut built, at(*start_angle))? };
+                let b = if joins_end { endpoint(&mut built, id, true, at(*end_angle))? } else { point(&mut built, at(*end_angle))? };
+                CurveKind::Arc { c: point(&mut built, c)?, a, b }
+            }
+            F3dCurveGeometry::Ellipse { center, major_angle, major_radius, minor_radius } => {
+                let c = Vec2::from(*center);
+                let major = c + Vec2::new(major_angle.cos(), major_angle.sin()) * *major_radius;
+                CurveKind::Ellipse { c: point(&mut built, c)?, m: point(&mut built, major)?, r: *minor_radius }
+            }
+            F3dCurveGeometry::Nurbs { degree, knots, poles } => {
+                let last = poles.len().saturating_sub(1);
+                let mut pts = Vec::with_capacity(poles.len());
+                for (i, pole) in poles.iter().enumerate() {
+                    let at = Vec2::from(pole.at);
+                    let index = match (i, joins_start, joins_end) {
+                        (0, true, _) => endpoint(&mut built, id, false, at)?,
+                        (i, _, true) if i == last => endpoint(&mut built, id, true, at)?,
+                        _ => point(&mut built, at)?,
+                    };
+                    pts.push(index);
+                }
+                let weights: Vec<f64> = poles.iter().map(|pole| pole.weight).collect();
+                let uniform = weights.iter().all(|weight| (weight - 1.0).abs() <= 1e-12);
+                let nurbs = solidcraft_doc::sketch::Nurbs { knots: knots.clone(), weights: if uniform { Vec::new() } else { weights } };
+                let degree = u8::try_from(*degree).map_err(|_| format!("{}: a spline of degree {degree}", source.name))?;
+                CurveKind::Spline { pts, control: true, degree, periodic: false, nurbs: Some(nurbs), handles: Vec::new() }
+            }
+        };
+        // The curve keeps a name of this sketch's own, short enough to read: the file's identity for
+        // it is a stream reference, and the profiles the file states are restated through these.
+        let name = format!("c{}", built.curves.len() + 1);
+        let index = built.add_curve(kind, Some(name.as_str())).map_err(|e| format!("{}: {e}", source.name))?;
+        if let Some(stored) = built.curves.get_mut(index) {
+            stored.construction = curve.construction;
+        }
+        ids.insert(curve.id.clone(), name);
+    }
+    if built.curves.is_empty() {
+        return Err(format!("{}: nothing in it draws a profile", source.name));
+    }
+    if !chains_close(source, &sets) {
+        return Err(format!("{}: the file's profile chain does not close in this rebuild", source.name));
+    }
+    warnings.push(format!("{}: {} curve(s) came over, {} constraint(s) were not", source.name, built.curves.len(), source.constraints));
+    Ok((built, ids, warnings))
+}
+
+fn round(value: f64) -> f64 {
+    (value * 1e9).round() / 1e9
+}
+
+/// The ends of the curves each chain of the file joins, as `(curve, end)` pairs going forward: `end`
+/// is `true` for the end a curve runs to and `false` for the end it starts from, and a chain runs a
+/// reversed curve from its end to its start. A chain that holds one curve closes it on itself.
+fn joins_of(source: &F3dSketch) -> HashMap<(String, bool), (String, bool)> {
+    let mut joins = HashMap::new();
+    for chain in &source.profiles {
+        let count = chain.curves.len();
+        for i in 0..count {
+            let leaving = &chain.curves[i];
+            let Some(entering) = chain.curves.get((i + 1) % count) else { continue };
+            joins.insert((leaving.curve.clone(), !leaving.reversed), (entering.curve.clone(), entering.reversed));
+        }
+    }
+    joins
+}
+
+/// The sketch point each curve's end shares with the rest of its chain, as a union-find over the
+/// joins: two ends the file joins are one point, and joining is an equivalence, so the two sides of
+/// one join reach the same set whichever side the lookup starts from (a walk that only followed the
+/// joins forward gave the chain's two sides different roots, leaving a closed chain open). A curve
+/// no chain runs through has no entry here and keeps its own points.
+fn chain_sets(joins: &HashMap<(String, bool), (String, bool)>) -> HashMap<(String, bool), (String, bool)> {
+    let mut sets: HashMap<(String, bool), (String, bool)> = HashMap::new();
+    for (a, b) in joins {
+        sets.entry(a.clone()).or_insert_with(|| a.clone());
+        sets.entry(b.clone()).or_insert_with(|| b.clone());
+        let (root_a, root_b) = (chain_root(&mut sets, a), chain_root(&mut sets, b));
+        if root_a != root_b {
+            // One representative per set, so a join made in another order reaches the same one.
+            let (kept, folded) = if root_a < root_b { (root_a, root_b) } else { (root_b, root_a) };
+            sets.insert(folded, kept);
+        }
+    }
+    sets
+}
+
+/// The representative of `start`'s set in [`chain_sets`], with the path compressed as it is found.
+fn chain_root(sets: &mut HashMap<(String, bool), (String, bool)>, start: &(String, bool)) -> (String, bool) {
+    let mut root = start.clone();
+    let mut steps = 0;
+    while let Some(next) = sets.get(&root).cloned() {
+        if next == root {
+            break;
+        }
+        root = next;
+        steps += 1;
+        // A set that closed on itself ends the walk rather than running round it again.
+        if steps > sets.len().saturating_add(1) {
+            break;
+        }
+    }
+    sets.insert(start.clone(), root.clone());
+    root
+}
+
+/// `true` when every chain of the file closes in the sketch this import built: the end one curve
+/// leaves at is the end the next one starts from, and no point of the chain is where three of its
+/// curves meet. A chain that does not close bounds no one region, and the file's profile cannot be
+/// swept from it.
+fn chains_close(source: &F3dSketch, sets: &HashMap<(String, bool), (String, bool)>) -> bool {
+    let mut ends_per_point: HashMap<(String, bool), usize> = HashMap::new();
+    for chain in &source.profiles {
+        let count = chain.curves.len();
+        for used in &chain.curves {
+            for end in [false, true] {
+                if let Some(root) = sets.get(&(used.curve.clone(), end)) {
+                    *ends_per_point.entry(root.clone()).or_default() += 1;
+                }
+            }
+        }
+        // A chain of one curve closes on itself; a longer one joins its curves one to the next.
+        if count > 1 && chain.curves.iter().any(|used| !sets.contains_key(&(used.curve.clone(), !used.reversed))) {
+            return false;
+        }
+    }
+    ends_per_point.values().all(|ends| *ends == 2)
+}

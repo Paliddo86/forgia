@@ -17,9 +17,10 @@ mod dxf;
 mod dxf_out;
 mod excellon;
 mod f3d;
+pub use f3d::rebuild::{F3dMetric, F3dNativeDesign, F3dRebuildRefusal, F3dRebuiltFeature, F3dRebuiltStatus, f3d_native_design};
 pub use f3d::timeline::{
-    F3dCurve, F3dCurveKind, F3dFeature, F3dFeatureKind, F3dFeatureStatus, F3dNote, F3dParameter, F3dPlane, F3dSeverity, F3dSketch, F3dTimeline,
-    f3d_timeline,
+    F3dCurve, F3dCurveGeometry, F3dCurveKind, F3dExtrude, F3dFeature, F3dFeatureDefinition, F3dFeatureKind, F3dFeatureStatus, F3dNote, F3dOperation,
+    F3dParameter, F3dPlane, F3dPole, F3dProfileSel, F3dSeverity, F3dSketch, F3dTimeline, f3d_timeline,
 };
 pub use f3d::timeline_report::{F3dTimelineCounts, timeline_counts, timeline_report};
 pub mod formats;

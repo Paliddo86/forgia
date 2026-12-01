@@ -869,3 +869,273 @@ fn a_real_history_names_the_features_it_cannot_map() {
         }
     }
 }
+
+/// The body the file's own body map selects, measured: [`f3d_bodies`] reads it as this import's own
+/// B-rep, and the STEP text it becomes is the one route to the kernel that the import already takes.
+fn f3d_reference_bodies(bytes: &[u8], path: &str) -> Vec<crate::F3dMetric> {
+    let read = f3d_bodies(bytes, path).expect("the file reads as bodies");
+    assert_eq!(read.bodies.len(), 1, "one body for the reference, not {}", read.bodies.len());
+    let (text, _warnings) = f3d_to_step(bytes, path).expect("the file restates as STEP");
+    let feature = crate::step_import_feature_named(text.as_bytes(), "reference.step", StepNames::default()).expect("the STEP text reads");
+    feature.import.bodies.iter().map(|body| crate::F3dMetric::of(&body.name, &body.body, body.closed).expect("the reference body measures")).collect()
+}
+
+/// A history of one square sketch and one extrude, in file order, and the body it makes: ten
+/// millimetres square, swept ten millimetres.
+fn square_history() -> (super::timeline::F3dTimeline, crate::F3dMetric) {
+    use super::timeline::{
+        F3dCurve, F3dCurveGeometry, F3dCurveKind, F3dExtrude, F3dFeature, F3dFeatureDefinition, F3dFeatureKind, F3dFeatureStatus, F3dLoop,
+        F3dLoopCurve, F3dOperation, F3dPlane, F3dProfileSel, F3dSketch, F3dTimeline,
+    };
+    let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+    let curves = (0..4)
+        .map(|i| F3dCurve {
+            id: format!("c{i}"),
+            kind: F3dCurveKind::Line,
+            construction: false,
+            geometry: Some(F3dCurveGeometry::Line { start: corners[i], end: corners[(i + 1) % 4] }),
+        })
+        .collect();
+    let chain = F3dLoop { curves: (0..4).map(|i| F3dLoopCurve { curve: format!("c{i}"), reversed: false }).collect() };
+    let id = "f3d:model:sketch#f3d%3Atest@1".to_string();
+    let sketch = F3dSketch {
+        id: id.clone(),
+        name: "Sketch 1".into(),
+        plane: Some(F3dPlane { origin: [0.0, 0.0, 0.0], normal: [0.0, 0.0, 1.0], u_axis: [1.0, 0.0, 0.0] }),
+        curves,
+        profiles: vec![chain],
+        constraints: 0,
+        profile_count: 1,
+    };
+    let feature = |name: &str, ordinal: u64, kind, definition| F3dFeature {
+        name: name.to_string(),
+        ordinal,
+        kind,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        status: F3dFeatureStatus::Decoded,
+        definition,
+    };
+    let features = vec![
+        feature("Sketch 1", 0, F3dFeatureKind::Sketch, F3dFeatureDefinition::Sketch { sketch: id.clone() }),
+        feature(
+            "Extrude 1",
+            1,
+            F3dFeatureKind::Extrude,
+            F3dFeatureDefinition::Extrude(F3dExtrude {
+                sketch: id,
+                profile: F3dProfileSel::All,
+                distance: 10.0,
+                reversed: false,
+                operation: F3dOperation::NewBody,
+            }),
+        ),
+    ];
+    let timeline = F3dTimeline { parameters: Vec::new(), sketches: vec![sketch], features, warnings: Vec::new(), notes: Vec::new() };
+    let reference = crate::F3dMetric {
+        name: "Body 1".into(),
+        volume: 1000.0,
+        area: 600.0,
+        bbox_min: [0.0, 0.0, 0.0],
+        bbox_max: [10.0, 10.0, 10.0],
+        centroid: [5.0, 5.0, 5.0],
+        faces: 6,
+        closed: true,
+    };
+    (timeline, reference)
+}
+
+/// A history is rebuilt whole or not at all: a feature this import cannot make, and a body that
+/// does not measure up to the file's, both refuse it with what each feature came to — and neither
+/// hands a partly rebuilt design on, which is the dead native prefix this import must never make.
+#[test]
+fn f3d_native_never_leaves_a_dead_prefix() {
+    use super::timeline::{F3dFeature, F3dFeatureDefinition, F3dFeatureKind, F3dFeatureStatus};
+    let (timeline, reference) = square_history();
+
+    // The history it can make, to the body it should be: taken whole.
+    let native = crate::f3d_native_design(&timeline, std::slice::from_ref(&reference)).expect("a square and its extrude rebuild");
+    assert_eq!(native.features.len(), 2);
+    assert!(native.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)), "{:?}", native.features);
+    assert!(rel(native.body.volume, 1000.0) < 1e-9, "{:?}", native.body);
+    assert_eq!(native.body.faces, 6);
+
+    // A family without a rebuild refuses the whole history, with the prefix it did build reported.
+    let mut unbuildable = timeline.clone();
+    unbuildable.features.push(F3dFeature {
+        name: "Fillet 1".into(),
+        ordinal: 2,
+        kind: F3dFeatureKind::Fillet,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        status: F3dFeatureStatus::Unsupported { reason: "no neutral definition".into() },
+        definition: F3dFeatureDefinition::None,
+    });
+    let refusal = crate::f3d_native_design(&unbuildable, std::slice::from_ref(&reference)).expect_err("a fillet is not rebuilt here");
+    let report = refusal.report();
+    assert!(report.contains("Extrude 1 — built"), "{report}");
+    assert!(report.contains("Fillet 1 — not built: this import has no rebuild for fillet yet"), "{report}");
+    assert!(refusal.reasons.iter().any(|reason| reason.contains("no rebuild for fillet")), "{report}");
+    // What did build is measured, and stays inside the refusal: no design comes back with it.
+    let extrude = refusal.features.iter().find(|feature| feature.name == "Extrude 1").expect("the extrude is reported");
+    assert!(matches!(extrude.status, crate::F3dRebuiltStatus::Built));
+    assert!(extrude.body.as_ref().is_some_and(|body| rel(body.volume, 1000.0) < 1e-9), "{:?}", extrude.body);
+
+    // A body that differs from the file's refuses it too, and says on what.
+    let wrong = crate::F3dMetric { volume: 1200.0, ..reference.clone() };
+    let refusal = crate::f3d_native_design(&timeline, &[wrong]).expect_err("a body that does not measure up is refused");
+    assert!(refusal.reasons.iter().any(|reason| reason.contains("volume is")), "{:?}", refusal.reasons);
+    assert_eq!(refusal.features.len(), 2, "every feature is reported: {}", refusal.report());
+    assert!(refusal.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)), "{}", refusal.report());
+}
+
+/// What each feature of a history came to, whether the history was taken or refused.
+fn f3d_features_of(timeline: &super::timeline::F3dTimeline, reference: &[crate::F3dMetric]) -> Vec<crate::F3dRebuiltFeature> {
+    match crate::f3d_native_design(timeline, reference) {
+        Ok(native) => native.features,
+        Err(refusal) => refusal.features,
+    }
+}
+
+/// The part whose whole history this import maps, rebuilt and measured against the body the file's
+/// own body map selects.
+///
+/// The plan's checkpoint for it is 8 of 8 features native, 12.197,543 mm³ and 61 faces. **That is
+/// not what this rebuild reaches**: `Sketch 3` has no profile this import can sweep — its region
+/// finder reads 92 regions, every one of them a loop that names a curve more than once (a fold of
+/// two nearly parallel splines), and the annulus the file extrudes there needs the radial ends it
+/// does not draw — so the history is refused whole and the file opens as its body. What is asserted
+/// here is what it comes to either way, so that a rebuild that gets further shows here.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_native_portachiavi() {
+    // `SOLIDCRAFT_F3D=portachiavi.f3d cargo test -p solidcraft-io -- --ignored f3d_native_portachiavi`.
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    let reference = f3d_reference_bodies(&bytes, &path);
+    let reference = &reference[0];
+    println!("\n=== {path} ===");
+    println!(
+        "file body: {:.3} mm³, {:.3} mm², {} faces, closed {}, box {:?}…{:?}",
+        reference.volume, reference.area, reference.faces, reference.closed, reference.bbox_min, reference.bbox_max
+    );
+    match crate::f3d_native_design(&timeline, std::slice::from_ref(reference)) {
+        Ok(native) => {
+            for feature in &native.features {
+                println!(
+                    "  {} ({}) {}{:?}",
+                    feature.name,
+                    feature.kind,
+                    match &feature.body {
+                        Some(body) => format!("{:.3} mm³, ", body.volume),
+                        None => String::new(),
+                    },
+                    feature.status
+                );
+            }
+            println!("rebuilt body: {:.3} mm³, {} faces, closed {}", native.body.volume, native.body.faces, native.body.closed);
+            // The plan's checkpoint, for the day the union takes the join.
+            assert!(rel(native.body.volume, 12197.543) <= 1e-3, "{:?}", native.body);
+            assert_eq!(native.body.faces, 61);
+            assert!(native.body.closed);
+            assert_eq!(native.features.len(), 8);
+        }
+        Err(refusal) => {
+            print!("{}", refusal.report());
+            let bodies: Vec<(String, crate::F3dMetric)> =
+                refusal.features.iter().filter_map(|feature| Some((feature.name.clone(), feature.body.clone()?))).collect();
+            for (name, body) in &bodies {
+                println!("  {name}: {:.3} mm³, {} faces, closed {}", body.volume, body.faces, body.closed);
+            }
+            // The history stops at the join of the third extrude, and the two features before it are
+            // the ones the plan measured: a 50 mm square, 8 mm thick, cut by the second extrude.
+            let extrude = |name: &str| refusal.features.iter().find(|feature| feature.name == name).and_then(|feature| feature.body.clone());
+            let first = extrude("Extrude 1").expect("the first extrude built");
+            let second = extrude("Extrude 2").expect("the second extrude built");
+            assert!(rel(first.volume, 20000.0) < 1e-9, "{first:?}");
+            assert_eq!(first.faces, 6);
+            assert!(rel(second.volume, 13036.050) < 1e-6, "{second:?}");
+            assert_eq!(second.faces, 42);
+            assert!(second.closed);
+            // The history is refused whole — one reason per feature it stopped at, naming the feature
+            // — and the design falls back to importing the file's body. Which reason it is is the
+            // rebuild's business, printed above rather than asserted: it moves as the rebuild learns.
+            assert!(!refusal.reasons.is_empty(), "the refusal says why: {}", refusal.report());
+            assert!(refusal.reasons.iter().any(|reason| reason.contains("Extrude 3")), "{:?}", refusal.reasons);
+            assert!(
+                refusal.features.iter().any(|feature| matches!(feature.status, crate::F3dRebuiltStatus::NotBuilt { .. })),
+                "{}",
+                refusal.report()
+            );
+        }
+    }
+}
+
+/// A parameter drives the feature the file gives it to: `d3` is the distance of `Extrude 1`, so
+/// changing it changes what that extrude sweeps, and putting it back gives the same body to the
+/// last bit.
+///
+/// The plan also wants `fusion_d1` (50→80) to move the body: it does not, and cannot yet. The
+/// sketch's own dimensions are not rebuilt — [`super::rebuild::f3d_native_design`] copies the
+/// file's *solved* curves — so a sketch parameter moves nothing. That is a gap in the rebuild, not
+/// a tolerance to widen.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_native_parameters_drive_the_features_they_name() {
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    let reference = f3d_reference_bodies(&bytes, &path);
+    let volume = |features: &[crate::F3dRebuiltFeature], name: &str| -> f64 {
+        features.iter().find(|feature| feature.name == name).and_then(|feature| feature.body.clone()).unwrap_or_else(|| panic!("{name} built")).volume
+    };
+    let with = |name: &str, expression: &str| -> super::timeline::F3dTimeline {
+        let mut changed = timeline.clone();
+        let mut found = 0;
+        for parameter in &mut changed.parameters {
+            if parameter.name == name {
+                parameter.expression = expression.to_string();
+                parameter.value = expression.strip_suffix(" mm").and_then(|value| value.parse().ok());
+                found += 1;
+            }
+        }
+        assert_eq!(found, 1, "{name} is one parameter of the file");
+        changed
+    };
+
+    let base = f3d_features_of(&timeline, &reference);
+    let thick = with("d3", "20 mm");
+    let thicker = f3d_features_of(&thick, &reference);
+    assert!(rel(volume(&base, "Extrude 1"), 20000.0) < 1e-9);
+    assert!(rel(volume(&thicker, "Extrude 1"), 50000.0) < 1e-9, "d3 8→20 sweeps 20 mm");
+    assert!(rel(volume(&thicker, "Extrude 2"), 43036.050) < 1e-6);
+
+    // Back to the file's own expression: the same bodies, to the last bit.
+    let restored = f3d_features_of(&timeline, &reference);
+    assert!(rel(volume(&restored, "Extrude 1"), volume(&base, "Extrude 1")) < 1e-9);
+    assert!(rel(volume(&restored, "Extrude 2"), volume(&base, "Extrude 2")) < 1e-9);
+
+    // A sketch dimension does not reach the body: the rebuild draws the solved curves as they are.
+    let wide = with("d1", "80 mm");
+    assert!(rel(volume(&f3d_features_of(&wide, &reference), "Extrude 1"), 20000.0) < 1e-9, "d1 does not drive the sketch yet");
+}
+
+/// A file whose history this import does not rebuild opens as its body, with the report saying
+/// why — never as a native design with a dead body behind it.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D_UNMAPPED, which is not in the repository"]
+fn f3d_sample_falls_back_with_report() {
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D_UNMAPPED") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    let reference = f3d_reference_bodies(&bytes, &path);
+    println!("\n=== {path} ===");
+    // The body the plan measured for this file: what the import opens instead of a rebuild.
+    assert!(rel(reference[0].volume, 3347.424) < 1e-4, "{:?}", reference[0]);
+    let refusal = crate::f3d_native_design(&timeline, &reference).expect_err("this history is not rebuilt");
+    let report = refusal.report();
+    print!("{report}");
+    assert!(!refusal.reasons.is_empty(), "the report says why: {report}");
+    assert!(!report.trim().is_empty(), "the fallback is declared, never silent");
+}
