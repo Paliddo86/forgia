@@ -64,6 +64,20 @@ pub fn native_cad_design(bytes: &[u8], file: &str) -> Result<NativeDesign, Strin
     Ok(design)
 }
 
+/// A Fusion 360 `.f3d` file's decoded neutral model, the whole design history included
+/// ([`cadmpeg_core::decode::DecodeDepth::Full`]), through the same registry path
+/// [`native_cad_to_step`] takes: the codec [`cadmpeg_registry::InputCatalog::with_builtins`]
+/// names for the bytes. Panics inside cadmpeg become errors.
+pub(crate) fn f3d_neutral(bytes: &[u8], file: &str) -> Result<cadmpeg_ir::codec::DecodeResult, String> {
+    let name = std::path::Path::new(file).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| file.to_string());
+    solidcraft_kernel::guard("cadmpeg f3d history", || convert::f3d_history(&name, bytes).map_err(solidcraft_kernel::KernelError::Invalid)).map_err(
+        |e| match e {
+            solidcraft_kernel::KernelError::Invalid(m) => m,
+            e => e.to_string(),
+        },
+    )
+}
+
 mod design;
 pub use design::NativeDesign;
 
@@ -97,6 +111,12 @@ mod convert {
 
     /// The codecs we accept (cadmpeg codec ids), whatever else the registry recognises.
     const ACCEPTED: [&str; 2] = ["fcstd", "rhino"];
+
+    /// What an error says the import reads, naming [`ACCEPTED`].
+    const ONLY: &str = "FreeCAD .FCStd and Rhino .3dm only";
+
+    /// The Fusion 360 codec, the only one a `.f3d` history is read from.
+    const F3D: [&str; 1] = ["f3d"];
 
     /// Caps for hostile input: cadmpeg's tight `service` profile, with our STEP size limit on
     /// the input. The service profile already admits a detailed part's 8 million entities:
@@ -143,7 +163,14 @@ mod convert {
     /// Decode `bytes` (a file called `name`, extension `ext`) with the codec cadmpeg detects from
     /// the bytes, else the one the extension names, if it is one of `accepted`. Returns the codec id
     /// and the decoded model.
-    pub(super) fn decode_at(name: &str, ext: &str, bytes: &[u8], accepted: &[&str], depth: DecodeDepth) -> Result<(String, DecodeResult), String> {
+    pub(super) fn decode_at(
+        name: &str,
+        ext: &str,
+        bytes: &[u8],
+        accepted: &[&str],
+        unsupported: &str,
+        depth: DecodeDepth,
+    ) -> Result<(String, DecodeResult), String> {
         let policy = policy();
         let catalog = InputCatalog::with_builtins();
         let codec = detect(&catalog, &policy, ext, bytes)
@@ -151,7 +178,7 @@ mod convert {
             .ok_or_else(|| format!("{name}: unrecognised file contents"))?;
         let format = codec.id().as_str().to_string();
         if !accepted.contains(&format.as_str()) {
-            return Err(format!("{name}: {format} files are not supported (FreeCAD .FCStd and Rhino .3dm only)"));
+            return Err(format!("{name}: {format} files are not supported ({unsupported})"));
         }
 
         // Decode in memory under the caps, at the depth the caller chose: the STEP writer reads
@@ -164,10 +191,18 @@ mod convert {
         Ok((format, decoded))
     }
 
+    /// The neutral model of a Fusion 360 file (`name`), the design history included: the codec the
+    /// contents name, else the `.f3d` the extension names.
+    pub(super) fn f3d_history(name: &str, bytes: &[u8]) -> Result<DecodeResult, String> {
+        let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+        let (_, decoded) = decode_at(name, &ext, bytes, &F3D, "Fusion 360 .f3d only", DecodeDepth::Full)?;
+        Ok(decoded)
+    }
+
     /// The design history of a FreeCAD file (`name`), rebuilt.
     pub(super) fn design(name: &str, bytes: &[u8]) -> Result<super::NativeDesign, String> {
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-        let (format, decoded) = decode_at(name, &ext, bytes, &ACCEPTED, DecodeDepth::Full)?;
+        let (format, decoded) = decode_at(name, &ext, bytes, &ACCEPTED, ONLY, DecodeDepth::Full)?;
         if format != "fcstd" {
             return Err(format!("{format} files carry no feature history to rebuild"));
         }
@@ -270,7 +305,7 @@ mod convert {
         if !super::NATIVE_CAD_EXTS.contains(&ext.as_str()) {
             return Err(format!("{name}: not supported (FreeCAD .FCStd and Rhino .3dm only)"));
         }
-        let (format, decoded) = decode_at(name, &ext, bytes, &ACCEPTED, DecodeDepth::Full)?;
+        let (format, decoded) = decode_at(name, &ext, bytes, &ACCEPTED, ONLY, DecodeDepth::Full)?;
         let policy = policy();
         let (mut ir, report, fidelity) = decoded.into_parts();
         hide_body_members(&mut ir);

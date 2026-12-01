@@ -27,6 +27,8 @@ pub mod design;
 pub mod history_states;
 pub mod ids;
 pub mod step_out;
+pub mod timeline;
+pub mod timeline_report;
 
 #[cfg(test)]
 #[path = "../f3d_tests.rs"]

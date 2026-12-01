@@ -14,6 +14,8 @@ use super::asm::testdata::{
 use super::brep::Body;
 use super::design::appearance::MapKind;
 use super::design::writer::DesignWriter;
+use super::timeline::{F3dFeatureKind, F3dFeatureStatus, MAX_CURVES, MAX_FEATURES, MAX_PARAMETERS, MAX_SKETCHES, f3d_timeline, over_limit};
+use super::timeline_report::{timeline_counts, timeline_report};
 use super::{f3d_bodies, f3d_to_step, is_f3d_path};
 use crate::StepNames;
 use crate::safe_zip;
@@ -761,5 +763,109 @@ fn a_real_file_visibility_probe() {
     }
     for warning in &read.warnings {
         println!("  file: {warning}");
+    }
+}
+
+/// A `.f3d` whose bytes are not one reads as an error, never as a panic: an empty file, noise, and
+/// a real archive cut short.
+#[test]
+fn hostile_and_truncated_bytes_are_errors_not_panics() {
+    let empty = f3d_timeline(&[], "empty.f3d");
+    assert!(empty.is_err(), "an empty file is not a design: {empty:?}");
+
+    let noise: Vec<u8> = (0..4096u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    let random = f3d_timeline(&noise, "noise.f3d");
+    assert!(random.is_err(), "noise is not a design: {random:?}");
+
+    let archive = f3d_with_blob("hostile", &cube_blob(UNITS));
+    for cut in [16, 64, 128, archive.len() / 2] {
+        let truncated = f3d_timeline(&archive[..cut], "truncated.f3d");
+        assert!(truncated.is_err(), "{cut} of {} bytes is not a whole archive: {truncated:?}", archive.len());
+    }
+}
+
+/// A history past a cap is refused with the count, not cut down to the cap.
+#[test]
+fn a_history_past_the_limits_is_refused_not_truncated() {
+    assert!(over_limit(MAX_FEATURES, MAX_FEATURES, "big.f3d", "features").is_ok());
+    let error = over_limit(MAX_FEATURES + 1, MAX_FEATURES, "big.f3d", "features").expect_err("past the cap");
+    assert!(error.contains(&(MAX_FEATURES + 1).to_string()), "{error}");
+    assert!(error.contains(&format!("at most {MAX_FEATURES}")), "{error}");
+    for (max, what) in [(MAX_PARAMETERS, "parameters"), (MAX_SKETCHES, "sketches"), (MAX_CURVES, "sketch curves")] {
+        assert!(over_limit(max, max, "big.f3d", what).is_ok());
+        assert!(over_limit(max + 1, max, "big.f3d", what).is_err(), "{what} past {max}");
+    }
+}
+
+/// A real `.f3d` named by `SOLIDCRAFT_F3D` — a small part whose whole history this import maps —
+/// decodes as a neutral timeline: the features, sketches and parameters it holds, every one of
+/// them decoded and none unsupported.
+///
+/// The test skips when its own variable is unset, and reads no other file's variable: the counts
+/// below belong to this part alone.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn a_real_history_decodes_as_a_neutral_timeline() {
+    // `SOLIDCRAFT_F3D=portachiavi.f3d cargo test -p solidcraft-io -- --ignored a_real_history`.
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    println!("\n=== {path} ({} bytes) ===", bytes.len());
+    print!("{}", timeline_report(&timeline, &path));
+
+    let counts = timeline_counts(&timeline);
+    assert_eq!(counts.features, 8, "{}", timeline_report(&timeline, &path));
+    assert_eq!(counts.of(F3dFeatureKind::Sketch), 4);
+    assert_eq!(counts.of(F3dFeatureKind::Extrude), 4);
+    assert_eq!(counts.unsupported, 0, "{}", timeline_report(&timeline, &path));
+    assert_eq!(counts.dropped, 0, "{}", timeline_report(&timeline, &path));
+    assert_eq!(timeline.sketches.len(), 4);
+    assert_eq!(timeline.parameters.len(), 11);
+    // The timeline is the file's construction order, and every feature keeps the file's name: the
+    // sketches and the extrudes are named with the number Fusion gives them.
+    let ordinals: Vec<u64> = timeline.features.iter().map(|feature| feature.ordinal).collect();
+    assert_eq!(ordinals, [0, 1, 2, 3, 4, 5, 6, 7], "the timeline is in construction order");
+    let names: Vec<&str> = timeline.features.iter().map(|feature| feature.name.as_str()).collect();
+    assert_eq!(names, ["Sketch 1", "Extrude 1", "Sketch 2", "Extrude 2", "Sketch 3", "Extrude 3", "Sketch 4", "Extrude 4"]);
+    // Each extrude consumes the sketch before it and the extrude behind that one.
+    for (position, feature) in timeline.features.iter().enumerate().filter(|(_, feature)| feature.kind == F3dFeatureKind::Extrude) {
+        assert!(feature.inputs.iter().any(|input| input.starts_with("Sketch")), "extrude {position} consumes its sketch: {:?}", feature.inputs);
+    }
+}
+
+/// A real `.f3d` named by `SOLIDCRAFT_F3D_UNMAPPED` — a part whose timeline holds items this
+/// import does not map: every one is named with its reason, and the ones it does map still decode.
+///
+/// A variable of its own, because these counts are this file's: a part with every feature mapped
+/// (the other ignored test's) cannot satisfy them.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D_UNMAPPED, which is not in the repository"]
+fn a_real_history_names_the_features_it_cannot_map() {
+    // The plan measured this file at 23 timeline items. The design's own timeline list holds 19
+    // records, 15 of which the codec decodes as features and 4 not at all, so 19 is what the file
+    // states and what this test asserts; the plan's 23 counts four items the file does not list.
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D_UNMAPPED") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    println!("\n=== {path} ({} bytes) ===", bytes.len());
+    print!("{}", timeline_report(&timeline, &path));
+
+    let counts = timeline_counts(&timeline);
+    assert_eq!(counts.features, 19, "{}", timeline_report(&timeline, &path));
+    assert_eq!(counts.decoded, 15, "{}", timeline_report(&timeline, &path));
+    assert_eq!(counts.of(F3dFeatureKind::Sketch), 4);
+    assert_eq!(counts.of(F3dFeatureKind::Extrude), 8);
+    assert_eq!(counts.of(F3dFeatureKind::Fillet), 2);
+    assert_eq!(counts.of(F3dFeatureKind::Chamfer), 1);
+    assert_eq!(counts.unsupported, 4, "{}", timeline_report(&timeline, &path));
+    for feature in &timeline.features {
+        match &feature.status {
+            F3dFeatureStatus::Unsupported { reason } => {
+                println!("unsupported: {} ({}) — {reason}", feature.name, feature.kind.as_str());
+                assert!(!reason.trim().is_empty(), "{} says why it is unsupported", feature.name);
+            }
+            F3dFeatureStatus::Decoded => {}
+            F3dFeatureStatus::Dropped { reason } => panic!("{} was dropped: {reason}", feature.name),
+        }
     }
 }
