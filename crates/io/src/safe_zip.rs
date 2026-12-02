@@ -2,7 +2,10 @@
 //! up when unpacked: absolute paths, `..`, symlinks, device entries, and more bytes than the caller
 //! allows (counted as they inflate, whatever the entry headers claim). Nothing touches the disk.
 
+use std::collections::BTreeMap;
 use std::io::{Cursor, Read as _, Write as _};
+
+use unicode_normalization::UnicodeNormalization as _;
 
 /// The largest Zstandard window [`read`] lets an entry's frame ask for, in bytes: the streams
 /// Fusion writes fit far inside it, and a hostile frame cannot ask for the 128 MiB the format
@@ -41,7 +44,12 @@ pub enum Error {
 
 /// The checked relative path of an entry name: `a/b/c`, never absolute, never `..`, `.` or empty
 /// parts, no backslashes, drive letters or control characters. Directory names keep no trailing `/`.
-fn checked_path(name: &str) -> Result<String, &'static str> {
+/// A package folder read as its `.zip` would be (`plugin.check`) goes through it too, so a folder
+/// and its `.zip` get the same answer.
+pub fn checked_path(name: &str) -> Result<String, &'static str> {
+    if name.len() > 4096 || name.split('/').count() > 64 {
+        return Err("a path that is too long or too deep");
+    }
     if name.is_empty() {
         return Err("an empty name");
     }
@@ -56,24 +64,88 @@ fn checked_path(name: &str) -> Result<String, &'static str> {
     }
     let trimmed = name.strip_suffix('/').unwrap_or(name);
     let mut parts = Vec::new();
-    for (i, part) in trimmed.split('/').enumerate() {
+    for part in trimmed.split('/') {
         match part {
             ".." => return Err("a `..` in the path"),
             "" | "." => return Err("an empty or `.` part in the path"),
-            _ if i == 0 && part.len() >= 2 && part.as_bytes()[1] == b':' => return Err("an absolute path"),
+            _ if windows_device(part) => return Err("a reserved device name"),
+            _ if part.contains(':') => return Err("a drive letter or stream in the path"),
+            _ if part.ends_with(['.', ' ']) => return Err("a trailing dot or space in the path"),
             _ => parts.push(part),
         }
     }
     Ok(parts.join("/"))
 }
 
+// Device aliases apply even with an extension, and must stay ordinary files on Windows.
+fn windows_device(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes().get(3).is_some_and(|b| matches!(b, b'1'..=b'9'))
+}
+
+// Keep directory components once, rather than storing a full path for every prefix.
+// This bounds memory by the names in the archive, including deeply nested paths.
+#[derive(Default)]
+struct Names(BTreeMap<String, Name>);
+struct Name {
+    spelling: String,
+    directory: bool,
+    declared: bool,
+    children: BTreeMap<String, Name>,
+}
+impl Names {
+    fn insert(&mut self, path: &str, directory: bool) -> Result<(), &'static str> {
+        let mut names = &mut self.0;
+        let mut parts = path.split('/').peekable();
+        while let Some(part) = parts.next() {
+            let last = parts.peek().is_none();
+            let is_dir = !last || directory;
+            // Case and canonical equivalence: `\u{e9}` and `e\u{301}` are one name on some drives.
+            let key: String = part.to_lowercase().nfc().collect();
+            let node = names.entry(key).or_insert_with(|| Name {
+                spelling: part.to_string(),
+                directory: is_dir,
+                declared: false,
+                children: BTreeMap::new(),
+            });
+            if node.spelling != part || node.directory != is_dir || (last && node.declared) {
+                return Err("a duplicate, case-colliding or file/folder path");
+            }
+            if last {
+                node.declared = true;
+            }
+            names = &mut node.children;
+        }
+        Ok(())
+    }
+}
+
 /// Every file of `zip`, after the checks above. Directory entries are checked and left out.
 pub fn read(zip: &[u8], limits: Limits) -> Result<Vec<File>, Error> {
     let mut archive = zip::ZipArchive::new(Cursor::new(zip)).map_err(|e| Error::NotAZip(e.to_string()))?;
+    if archive.has_duplicate_names() {
+        return Err(Error::UnsafeEntry { entry: String::new(), reason: "duplicate entry names" });
+    }
     if archive.len() > limits.max_entries {
         return Err(Error::TooManyEntries(limits.max_entries));
     }
+    // Refuse an advertised bomb before reserving any file buffers. Count again while
+    // inflating: the directory's sizes are untrusted too.
+    let mut advertised = 0u64;
+    for index in 0..archive.len() {
+        let entry = archive.by_index_raw(index).map_err(|e| Error::NotAZip(e.to_string()))?;
+        if entry.size() > limits.max_entry_bytes {
+            return Err(Error::EntryTooLarge {
+                entry: entry.name().map_err(|e| Error::NotAZip(e.to_string()))?.chars().filter(|c| !c.is_control()).take(200).collect(),
+                limit: limits.max_entry_bytes,
+            });
+        }
+        advertised =
+            advertised.checked_add(entry.size()).filter(|n| *n <= limits.max_total_bytes).ok_or(Error::TooLarge { limit: limits.max_total_bytes })?;
+    }
     let mut files = Vec::new();
+    let mut names = Names::default();
     let mut total = 0u64;
     for index in 0..archive.len() {
         // The headers first, and copied out of the archive: reading the bytes needs it mutably, and
@@ -92,17 +164,21 @@ pub fn read(zip: &[u8], limits: Limits) -> Result<Vec<File>, Error> {
         {
             return Err(unsafe_entry("not a regular file or folder"));
         }
+        // Compare directory components too: `Parts/a` and `parts/b` collide.
+        names.insert(&path, entry.is_dir()).map_err(unsafe_entry)?;
         let directory = entry.is_dir();
+        if directory && entry.size() != 0 {
+            return Err(unsafe_entry("a directory with file data"));
+        }
+        // The declared size, CRC32 and compression method, copied out before the bytes are read:
+        // a Zstandard entry is decoded from the raw path, which verifies neither.
         let size = entry.size();
         let crc = entry.crc32();
         let compression = entry.compression();
-        if directory {
-            continue;
-        }
         if size > limits.max_entry_bytes {
             return Err(Error::EntryTooLarge { entry: shown, limit: limits.max_entry_bytes });
         }
-        let room = limits.max_entry_bytes.min(limits.max_total_bytes - total);
+        let room = if directory { 0 } else { limits.max_entry_bytes.min(limits.max_total_bytes - total) };
         let bytes = if compression == zip::CompressionMethod::ZSTD {
             // The crate has no Zstandard decompressor without its `zstd` feature, which links the C
             // `zstd-sys`; the frame is decoded from the raw entry by the decoder already in the
@@ -123,18 +199,18 @@ pub fn read(zip: &[u8], limits: Limits) -> Result<Vec<File>, Error> {
         if len > room {
             return Err(Error::TooLarge { limit: limits.max_total_bytes });
         }
-        // The raw path has none of the crate's own verification behind it, so what the entry
-        // declares is checked here: the length it must unpack to, and its CRC32.
-        if compression == zip::CompressionMethod::ZSTD {
-            if len != size {
-                return Err(Error::NotAZip(format!("{shown}: the Zstandard frame unpacked to {len} bytes, not the {size} the entry declares")));
-            }
-            if crc32fast::hash(&bytes) != crc {
-                return Err(Error::NotAZip(format!("{shown}: the Zstandard frame does not match the CRC32 the entry declares")));
-            }
+        if len != size {
+            return Err(Error::NotAZip(format!("{shown}: the entry size disagrees with its data")));
+        }
+        // The raw path has none of the crate's own verification behind it, so the Zstandard
+        // frame's CRC32 is checked here.
+        if compression == zip::CompressionMethod::ZSTD && crc32fast::hash(&bytes) != crc {
+            return Err(Error::NotAZip(format!("{shown}: the Zstandard frame does not match the CRC32 the entry declares")));
         }
         total += len;
-        files.push(File { path, bytes });
+        if !directory {
+            files.push(File { path, bytes });
+        }
     }
     Ok(files)
 }
@@ -193,7 +269,7 @@ mod tests {
 
     #[test]
     fn reads_plain_files_and_skips_folders() {
-        let zip = write(&[("a/plugin.json", b"{}"), ("a/x.wasm", b"\0asm")]).unwrap();
+        let zip = write(&[("a/", b""), ("a/plugin.json", b"{}"), ("a/x.wasm", b"\0asm")]).unwrap();
         let files = read(&zip, LIMITS).unwrap();
         assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a/plugin.json", "a/x.wasm"]);
         assert_eq!(files[1].bytes, b"\0asm");
@@ -201,7 +277,9 @@ mod tests {
 
     #[test]
     fn refuses_paths_that_leave_the_folder() {
-        for name in ["../evil", "a/../../evil", "/etc/passwd", "C:/evil", "a\\..\\evil", "a//b", "./a"] {
+        for name in
+            ["../evil", "a/../../evil", "/etc/passwd", "C:/evil", "a\\..\\evil", "a//b", "./a", "a/file:stream", "a/side. ", "NUL.txt", "COM1"]
+        {
             let error = read(&with(name, None, b"x"), LIMITS).unwrap_err();
             assert!(matches!(error, Error::UnsafeEntry { .. }), "{name}: {error}");
         }
@@ -219,6 +297,23 @@ mod tests {
     }
 
     #[test]
+    fn refuses_case_collisions_and_file_directory_conflicts() {
+        for names in
+            [["part.dxf", "PART.dxf"], ["a", "a/part.dxf"], ["A/x", "a/y"], ["\u{e9}.dxf", "e\u{301}.dxf"], ["d/\u{c9}.dxf", "d/e\u{301}.dxf"]]
+        {
+            let zip = write(&[(names[0], b"one"), (names[1], b"two")]).unwrap();
+            assert!(matches!(read(&zip, LIMITS), Err(Error::UnsafeEntry { .. })), "{names:?}");
+        }
+        let mut zip = write(&[("a.txt", b"one"), ("b.txt", b"two")]).unwrap();
+        for offset in 0..zip.len().saturating_sub(4) {
+            if zip.get(offset..offset + 5) == Some(b"b.txt") {
+                zip.get_mut(offset..offset + 5).unwrap().copy_from_slice(b"a.txt");
+            }
+        }
+        assert!(matches!(read(&zip, LIMITS), Err(Error::UnsafeEntry { .. })), "duplicate names");
+    }
+
+    #[test]
     fn counts_inflated_bytes_against_the_caps() {
         let bomb = write(&[("zeros", &vec![0u8; (1 << 20) + 1])]).unwrap();
         assert!(bomb.len() < 64 << 10, "deflates small: {}", bomb.len());
@@ -230,6 +325,11 @@ mod tests {
         let crowded: Vec<(&str, &[u8])> = crowded.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
         assert_eq!(read(&write(&crowded).unwrap(), LIMITS), Err(Error::TooManyEntries(16)));
         assert!(matches!(read(b"not a zip", LIMITS), Err(Error::NotAZip(_))));
+        assert!(matches!(read(&with("folder/", None, b"hidden data"), LIMITS), Err(Error::UnsafeEntry { .. })));
+        let mut corrupt_directory = with("folder/", None, b"");
+        let central = corrupt_directory.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        corrupt_directory[central + 16..central + 20].copy_from_slice(&1u32.to_le_bytes());
+        assert!(matches!(read(&corrupt_directory, LIMITS), Err(Error::NotAZip(_))));
     }
 
     fn u16_at(zip: &mut Vec<u8>, value: u16) {

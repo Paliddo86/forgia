@@ -18,10 +18,10 @@
 
 use std::collections::HashMap;
 
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_doc::sketch::{CurveKind, Sketch};
 use solidcraft_doc::{Direction, Document, Expr, Extent, ExtrudeConvention, FeatureKind, Operation, PlaneRef, ProfileSel, SketchId};
 use solidcraft_geom::prelude::*;
+use solidcraft_kernel::api::record::{Plane, Vec2, Vec3};
 use solidcraft_kernel::measure;
 
 use super::timeline::{F3dCurveGeometry, F3dExtrude, F3dFeatureDefinition, F3dLoop, F3dOperation, F3dPlane, F3dProfileSel, F3dSketch, F3dTimeline};
@@ -368,7 +368,7 @@ impl Regions {
                 self.folds
             ));
         }
-        Ok(ProfileSel::Curves { loops: self.loops.clone() })
+        Ok(ProfileSel::Curves { loops: self.loops.clone(), sides: Vec::new() })
     }
 }
 
@@ -433,17 +433,30 @@ fn extent_of(extrude: &F3dExtrude, distance: Option<(&str, f64)>) -> Extent {
         direction: if extrude.reversed && signed > 0.0 { Direction::Negative } else { Direction::Positive },
         distance2: None,
         start_offset: None,
+        symmetric_offset: false,
         through_all: false,
+        through_all_to_corner: false,
+        through_all_by_direction: false,
+        second_follows_first: false,
         taper: None,
+        taper2: None,
+        corner: None,
         to: None,
         to_offset: None,
         from: None,
-        second_follows_first: false,
-        corner: None,
-        to_body_apart: false,
+        through_all2: false,
+        to2: None,
+        to_offset2: None,
         from_level: false,
+        pick_clamped: false,
+        from_curved_level: false,
+        to_body_apart: false,
         picked_placements: Vec::new(),
         one_sided_direction: None,
+        to_ref: None,
+        from_ref: None,
+        extend_to_face: false,
+        to_snapped_face: false,
     }
 }
 
@@ -480,7 +493,7 @@ fn profiles_of(profile: &F3dProfileSel, source: &F3dSketch, ids: &HashMap<String
         }
         loops.push(loop_ids);
     }
-    Ok(ProfileSel::Curves { loops })
+    Ok(ProfileSel::Curves { loops, sides: Vec::new() })
 }
 
 /// The chains of a sketch that are not inside another: one per region it draws.
