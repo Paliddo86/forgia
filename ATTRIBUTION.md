@@ -962,6 +962,13 @@ so cadmpeg's codecs for the other commercial CAD formats and its ShapeManager/AC
 not compiled in. Its licence text is in THIRD-PARTY-LICENSES.txt; no code from it is copied
 into SolidCraft.
 
+The Zstandard-compressed entries some `.f3d` files carry (zip compression method 93, which
+`zip` cannot decode without linking the C `zstd-sys`) are decoded with
+[ruzstd](https://github.com/KillingSpark/zstd-rs) 0.9.1 (MIT, `no_std`, pure Rust, native and
+browser builds) named directly by `crates/io` (`crates/io/src/safe_zip.rs`); it was already in
+the tree through cadmpeg. Its licence text is in THIRD-PARTY-LICENSES.txt; no code from it is
+copied into SolidCraft.
+
 ## Recovered contributions
 
 | SolidCraft file | Original contribution | Licence |

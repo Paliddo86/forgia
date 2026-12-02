@@ -875,6 +875,13 @@ fn a_real_history_names_the_features_it_cannot_map() {
 fn f3d_reference_bodies(bytes: &[u8], path: &str) -> Vec<crate::F3dMetric> {
     let read = f3d_bodies(bytes, path).expect("the file reads as bodies");
     assert_eq!(read.bodies.len(), 1, "one body for the reference, not {}", read.bodies.len());
+    f3d_step_bodies(bytes, path)
+}
+
+/// Every body the file's own body map selects, measured the same way: the STEP text the import
+/// writes is restated by the kernel, which is where `closed` comes from. A file of several bodies
+/// (an assembly-like part) reads through here; [`f3d_reference_bodies`] is the one-body case.
+fn f3d_step_bodies(bytes: &[u8], path: &str) -> Vec<crate::F3dMetric> {
     let (text, _warnings) = f3d_to_step(bytes, path).expect("the file restates as STEP");
     let feature = crate::step_import_feature_named(text.as_bytes(), "reference.step", StepNames::default()).expect("the STEP text reads");
     feature.import.bodies.iter().map(|body| crate::F3dMetric::of(&body.name, &body.body, body.closed).expect("the reference body measures")).collect()
@@ -1138,4 +1145,41 @@ fn f3d_sample_falls_back_with_report() {
     print!("{report}");
     assert!(!refusal.reasons.is_empty(), "the report says why: {report}");
     assert!(!report.trim().is_empty(), "the fallback is declared, never silent");
+}
+
+/// A real `.f3d` whose zip entries are Zstandard-compressed (method 93) — the class of file the
+/// container reader refused whole — reads like any other: its timeline decodes, and the bodies its
+/// own body map selects measure and are closed.
+///
+/// A variable of its own: these counts belong to this file alone. The file's timeline holds twelve
+/// items, ten of them decoded: one item (record 10493) has no neutral definition, and the twelfth
+/// feature is one the design suppresses, which reads as dropped rather than lost.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D_GADGET, which is not in the repository"]
+fn f3d_gadget_reads_a_zstandard_archive() {
+    // `SOLIDCRAFT_F3D_GADGET=portachiavi_gadget.f3d cargo test -p solidcraft-io -- --ignored f3d_gadget`.
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D_GADGET") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    println!("\n=== {path} ({} bytes) ===", bytes.len());
+
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    print!("{}", timeline_report(&timeline, &path));
+    let counts = timeline_counts(&timeline);
+    assert_eq!(counts.features, 12, "{}", timeline_report(&timeline, &path));
+    assert_eq!(counts.decoded, 10, "{}", timeline_report(&timeline, &path));
+    assert_eq!(counts.unsupported, 1, "{}", timeline_report(&timeline, &path));
+    assert_eq!(timeline.sketches.len(), 5);
+    assert_eq!(timeline.parameters.len(), 11);
+
+    let bodies = f3d_step_bodies(&bytes, &path);
+    for body in &bodies {
+        println!("file body: {:.3} mm³, {:.3} mm², {} faces, closed {}", body.volume, body.area, body.faces, body.closed);
+    }
+    assert_eq!(bodies.len(), 17, "the file's body map selects its bodies");
+    // The part itself is the largest of them, and the file's own body map is what measured it.
+    let part = bodies.iter().max_by(|a, b| a.volume.total_cmp(&b.volume)).expect("the file selects bodies");
+    assert!(rel(part.volume, 13257.606) < 1e-6, "{part:?}");
+    assert_eq!(part.faces, 380);
+    assert!(part.closed, "the part is a closed skin: {part:?}");
+    assert!(bodies.iter().all(|body| body.closed), "every body is closed: {:?}", bodies.iter().map(|b| (b.volume, b.closed)).collect::<Vec<_>>());
 }

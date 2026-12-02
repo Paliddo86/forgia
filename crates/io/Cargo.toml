@@ -34,6 +34,14 @@ solidcraft-sketch = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 zip = { workspace = true }
+# Zstandard entries in a `.f3d` zip (compression method 93) are decoded by `ruzstd` in
+# `src/safe_zip.rs`: `zip`'s own `zstd` feature links the C `zstd-sys`, which is not pure Rust and
+# not wasm32, and this decoder is already in the tree through cadmpeg at the version the lock
+# resolves (MIT, `no_std`, native and browser builds).
+ruzstd = "0.9"
+# The CRC32 a Zstandard entry declares: `zip` checks none on its raw read path, so `src/safe_zip.rs`
+# does (already in the tree through `zip` and cadmpeg).
+crc32fast = "1.5"
 quick-xml = { workspace = true }
 gltf = { workspace = true }
 serde = { workspace = true }
