@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::{
     BooleanOp, DesignParameter, ExtrudeDirection, ExtrudeExtent, Feature, FeatureOperation, LinearTermination, NativeFeatureKind, ParameterValue,
-    PlanarProfileRef, ProfileRef, SketchProfileRegion,
+    PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
 };
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
@@ -263,7 +263,11 @@ pub enum F3dProfileSel {
     All,
     /// The profiles at these zero-based positions in the sketch's own profile list.
     Indices(Vec<u32>),
-    /// A selection this import cannot restate as profiles by position: why.
+    /// Each profile by the sketch entities its outer boundary runs on, which is how a region the
+    /// file states as a boundary is found again: its ring switches curves where the sketch's own
+    /// curves cross, so no position in the profile list names it.
+    Curves { loops: Vec<Vec<String>> },
+    /// A selection this import cannot restate as profiles by position or by curves: why.
     Unresolved { reason: String },
 }
 
@@ -640,18 +644,39 @@ fn profile_selection(profile: &ProfileRef) -> Result<(String, F3dProfileSel), (S
         ProfileRef::Planar(PlanarProfileRef::SketchProfiles { profiles, .. }) => Ok((sketch, F3dProfileSel::Indices(profiles.as_slice().to_vec()))),
         ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) => {
             let mut indices = Vec::new();
+            let mut loops: Vec<Vec<String>> = Vec::new();
             for region in regions.as_slice() {
                 match region {
-                    SketchProfileRegion::Loops { loops } => indices.push(loops.outer()),
-                    SketchProfileRegion::Trimmed { .. } => {
-                        return Err(("its profile is a trimmed sketch region".to_string(), sketch));
-                    }
+                    SketchProfileRegion::Loops { loops: whole } => indices.push(whole.outer()),
+                    // A hole boundary is no profile of its own: the rebuild finds it inside the
+                    // outer loop it is cut from.
+                    SketchProfileRegion::Trimmed { outer_boundary, .. } => loops.push(boundary_curves(outer_boundary.as_slice())),
                 }
             }
-            Ok((sketch, F3dProfileSel::Indices(indices)))
+            match (indices.is_empty(), loops.is_empty()) {
+                (false, true) => Ok((sketch, F3dProfileSel::Indices(indices))),
+                (true, false) => Ok((sketch, F3dProfileSel::Curves { loops })),
+                // A selection holding both kinds is stated by neither: refuse it rather than sweep
+                // one kind of region and drop the other.
+                _ => Err(("its profile mixes whole-loop and trimmed sketch regions".to_string(), sketch)),
+            }
         }
         other => Err((format!("its profile is {}", profile_form(other)), sketch)),
     }
+}
+
+/// The sketch entities a boundary runs on, each named once in the order it is met: a ring names a
+/// curve once per piece it runs on it, and the rebuild finds a region by the curves it bounds, so a
+/// curve listed twice says nothing more.
+fn boundary_curves(boundary: &[SketchProfileBoundaryUse]) -> Vec<String> {
+    let mut curves: Vec<String> = Vec::with_capacity(boundary.len());
+    for used in boundary {
+        let entity = used.entity.as_str().to_string();
+        if !curves.contains(&entity) {
+            curves.push(entity);
+        }
+    }
+    curves
 }
 
 /// An extrude whose profile or extent this import cannot restate: the sketch it names is kept, the
@@ -783,6 +808,8 @@ fn family_of(operation: &FeatureOperation) -> String {
 mod tests {
     use super::*;
     use cadmpeg_ir::features::SketchProfileRegions;
+    use cadmpeg_ir::geometry::DirectedParameterRange;
+    use cadmpeg_ir::sketches::SketchEntityId;
 
     /// A region-built profile keeps the sketch it names and becomes the loop positions the rebuild
     /// already sweeps by: the sketch is not thrown away when the profile is a region selection.
@@ -796,5 +823,44 @@ mod tests {
         assert_eq!(id, sketch.as_str());
         assert_eq!(selection, F3dProfileSel::Indices(vec![0]));
         assert_eq!(profile_sketch(&profile), Some(&sketch));
+    }
+
+    /// One directed use of a sketch entity in a boundary, over a parameter range of its own.
+    fn boundary(entity: &str, from: f64, to: f64) -> SketchProfileBoundaryUse {
+        SketchProfileBoundaryUse {
+            entity: SketchEntityId::mint(format!("synthetic:test:entity#{entity}")).expect("a valid entity id"),
+            parameter_range: DirectedParameterRange::new([from, to]).expect("a directed range"),
+            reversed: false,
+        }
+    }
+
+    /// A trimmed region names no whole loop: its ring switches curves where the sketch's curves
+    /// cross, so the profile is stated as the entities the ring runs on, each named once in the
+    /// order it is met. A selection holding both kinds of region is stated by neither and says so.
+    #[test]
+    fn a_trimmed_region_states_the_entities_its_boundary_runs_on() {
+        let sketch = SketchId::mint("synthetic:test:sketch#trimmed").expect("a valid sketch id");
+        let region = SketchProfileRegion::trimmed(vec![boundary("e1", 0.0, 0.5), boundary("e2", 0.25, 1.0), boundary("e1", 0.5, 1.0)], Vec::new())
+            .expect("a trimmed region");
+        let profile = ProfileRef::Planar(PlanarProfileRef::SketchRegions {
+            sketch: sketch.clone(),
+            regions: SketchProfileRegions::try_from(vec![region]).expect("one region"),
+        });
+        let (id, selection) = profile_selection(&profile).expect("a trimmed region is restated by its curves");
+        assert_eq!(id, sketch.as_str());
+        assert_eq!(
+            selection,
+            F3dProfileSel::Curves { loops: vec![vec!["synthetic:test:entity#e1".to_string(), "synthetic:test:entity#e2".to_string()]] }
+        );
+
+        let mixed = SketchProfileRegions::try_from(vec![
+            SketchProfileRegion::loops(0, Vec::new()).expect("an outer loop"),
+            SketchProfileRegion::trimmed(vec![boundary("e1", 0.0, 1.0)], Vec::new()).expect("a trimmed region"),
+        ])
+        .expect("two distinct regions");
+        let profile = ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch: sketch.clone(), regions: mixed });
+        let (reason, id) = profile_selection(&profile).expect_err("a mixed selection is stated by neither kind");
+        assert_eq!(id, sketch.as_str(), "the refusal still names the sketch");
+        assert!(reason.contains("mixes"), "{reason}");
     }
 }

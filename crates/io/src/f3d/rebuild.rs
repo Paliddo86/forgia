@@ -476,9 +476,14 @@ fn extent_of(extrude: &F3dExtrude, distance: Option<(&str, f64)>) -> Extent {
 /// selection is restated by the curves of each region's outline ([`ProfileSel::Curves`]), which
 /// finds that region and its holes on every evaluation. A sketch with one chain draws one region:
 /// everything it draws is the same thing the file means.
+///
+/// A selection the file states as boundaries already names curves, so it is swept by exactly those
+/// and is not restated by position at all: a sketch that draws one chain is swept by the curves it
+/// was picked by, not as whatever the sketch draws whole.
 fn profiles_of(profile: &F3dProfileSel, source: &F3dSketch, ids: &HashMap<String, String>) -> Result<ProfileSel, String> {
     let chosen: Vec<&F3dLoop> = match profile {
         F3dProfileSel::Unresolved { reason } => return Err(format!("its profiles are not stated as profile positions: {reason}")),
+        F3dProfileSel::Curves { loops } => return curves_of(loops, ids),
         F3dProfileSel::All => outlines(source),
         F3dProfileSel::Indices(indices) => {
             let mut chosen = Vec::new();
@@ -502,6 +507,21 @@ fn profiles_of(profile: &F3dProfileSel, source: &F3dSketch, ids: &HashMap<String
         loops.push(loop_ids);
     }
     Ok(ProfileSel::Curves { loops, sides: Vec::new() })
+}
+
+/// A selection the file states as boundaries, as the profiles those curves bound: each sketch
+/// entity by the name the rebuild gave it, and a curve the sketch does not draw is the reason the
+/// profile cannot be swept.
+fn curves_of(loops: &[Vec<String>], ids: &HashMap<String, String>) -> Result<ProfileSel, String> {
+    let mut mapped = Vec::with_capacity(loops.len());
+    for loop_ids in loops {
+        let mut curves = Vec::with_capacity(loop_ids.len());
+        for id in loop_ids {
+            curves.push(ids.get(id).cloned().ok_or_else(|| format!("its profile names a curve the sketch does not draw ({id})"))?);
+        }
+        mapped.push(curves);
+    }
+    Ok(ProfileSel::Curves { loops: mapped, sides: Vec::new() })
 }
 
 /// The chains of a sketch that are not inside another: one per region it draws.

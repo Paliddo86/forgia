@@ -952,6 +952,37 @@ fn square_history() -> (super::timeline::F3dTimeline, crate::F3dMetric) {
     (timeline, reference)
 }
 
+/// A profile the file states by the curves its region runs on is swept by exactly those curves,
+/// even where its sketch draws one chain: a sketch is swept whole only where the file selects it
+/// whole or by position, never because one chain made the selection look like the whole sketch.
+#[test]
+fn f3d_native_a_curve_profile_sweeps_the_curves_it_names() {
+    use super::timeline::F3dProfileSel;
+    let (mut timeline, reference) = square_history();
+    let set = |timeline: &mut super::timeline::F3dTimeline, profile: F3dProfileSel| {
+        let super::timeline::F3dFeatureDefinition::Extrude(extrude) = &mut timeline.features[1].definition else {
+            panic!("the second feature sweeps a profile")
+        };
+        extrude.profile = profile;
+    };
+
+    set(&mut timeline, F3dProfileSel::Curves { loops: vec![vec!["c0".into(), "c1".into(), "c2".into(), "c3".into()]] });
+    let native = crate::f3d_native_design(&timeline, std::slice::from_ref(&reference)).expect("the square is swept by its own curves");
+    assert!(rel(native.body.volume, 1000.0) < 1e-9, "{:?}", native.body);
+    let solidcraft_doc::FeatureKind::Extrude { profiles, .. } = &native.doc.features[1].kind else { panic!("the second feature is the extrude") };
+    assert_eq!(
+        profiles,
+        &solidcraft_doc::ProfileSel::Curves { loops: vec![vec!["c1".into(), "c2".into(), "c3".into(), "c4".into()]], sides: Vec::new() },
+        "the curves are kept, not widened to the whole sketch"
+    );
+
+    // A curve the sketch does not draw is refused, by the name the file gives it.
+    set(&mut timeline, F3dProfileSel::Curves { loops: vec![vec!["c9".to_string()]] });
+    let refusal =
+        crate::f3d_native_design(&timeline, std::slice::from_ref(&reference)).expect_err("a curve the sketch does not draw cannot be swept");
+    assert!(refusal.reasons.iter().any(|reason| reason.contains("does not draw (c9)")), "{:?}", refusal.reasons);
+}
+
 /// A history is rebuilt whole or not at all: a feature this import cannot make, and a body that
 /// does not measure up to the file's, both refuse it with what each feature came to — and neither
 /// hands a partly rebuilt design on, which is the dead native prefix this import must never make.
