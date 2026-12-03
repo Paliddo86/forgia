@@ -954,10 +954,11 @@ fn square_history() -> (super::timeline::F3dTimeline, crate::F3dMetric) {
 
 /// A profile the file states by the curves its region runs on is swept by exactly those curves,
 /// even where its sketch draws one chain: a sketch is swept whole only where the file selects it
-/// whole or by position, never because one chain made the selection look like the whole sketch.
+/// whole or by position, never because one chain made the selection look like the whole sketch. The
+/// sides the file states for those curves come over with them, by the names the rebuild gave them.
 #[test]
 fn f3d_native_a_curve_profile_sweeps_the_curves_it_names() {
-    use super::timeline::F3dProfileSel;
+    use super::timeline::{F3dCurveSide, F3dProfileSel, F3dSidedCurve};
     let (mut timeline, reference) = square_history();
     let set = |timeline: &mut super::timeline::F3dTimeline, profile: F3dProfileSel| {
         let super::timeline::F3dFeatureDefinition::Extrude(extrude) = &mut timeline.features[1].definition else {
@@ -965,19 +966,35 @@ fn f3d_native_a_curve_profile_sweeps_the_curves_it_names() {
         };
         extrude.profile = profile;
     };
+    let sides = vec![F3dSidedCurve { curve: "c0".into(), side: F3dCurveSide::Right }, F3dSidedCurve { curve: "c2".into(), side: F3dCurveSide::Both }];
 
-    set(&mut timeline, F3dProfileSel::Curves { loops: vec![vec!["c0".into(), "c1".into(), "c2".into(), "c3".into()]] });
+    set(
+        &mut timeline,
+        F3dProfileSel::Curves {
+            loops: vec![vec!["c0".into(), "c1".into(), "c2".into(), "c3".into()], vec!["c0".into()]],
+            sides: vec![sides, Vec::new()],
+        },
+    );
     let native = crate::f3d_native_design(&timeline, std::slice::from_ref(&reference)).expect("the square is swept by its own curves");
     assert!(rel(native.body.volume, 1000.0) < 1e-9, "{:?}", native.body);
     let solidcraft_doc::FeatureKind::Extrude { profiles, .. } = &native.doc.features[1].kind else { panic!("the second feature is the extrude") };
     assert_eq!(
         profiles,
-        &solidcraft_doc::ProfileSel::Curves { loops: vec![vec!["c1".into(), "c2".into(), "c3".into(), "c4".into()]], sides: Vec::new() },
-        "the curves are kept, not widened to the whole sketch"
+        &solidcraft_doc::ProfileSel::Curves {
+            loops: vec![vec!["c1".into(), "c2".into(), "c3".into(), "c4".into()], vec!["c1".into()]],
+            sides: vec![
+                vec![
+                    solidcraft_doc::SidedCurve { curve: "c1".into(), side: solidcraft_doc::CurveSide::Right },
+                    solidcraft_doc::SidedCurve { curve: "c3".into(), side: solidcraft_doc::CurveSide::Both },
+                ],
+                Vec::new(),
+            ],
+        },
+        "the curves are kept and not widened to the whole sketch, and their sides come over"
     );
 
     // A curve the sketch does not draw is refused, by the name the file gives it.
-    set(&mut timeline, F3dProfileSel::Curves { loops: vec![vec!["c9".to_string()]] });
+    set(&mut timeline, F3dProfileSel::Curves { loops: vec![vec!["c9".to_string()]], sides: Vec::new() });
     let refusal =
         crate::f3d_native_design(&timeline, std::slice::from_ref(&reference)).expect_err("a curve the sketch does not draw cannot be swept");
     assert!(refusal.reasons.iter().any(|reason| reason.contains("does not draw (c9)")), "{:?}", refusal.reasons);

@@ -266,9 +266,38 @@ pub enum F3dProfileSel {
     /// Each profile by the sketch entities its outer boundary runs on, which is how a region the
     /// file states as a boundary is found again: its ring switches curves where the sketch's own
     /// curves cross, so no position in the profile list names it.
-    Curves { loops: Vec<Vec<String>> },
+    Curves {
+        /// One loop of sketch entity ids per profile, each entity named once in the order the ring
+        /// meets it.
+        loops: Vec<Vec<String>>,
+        /// The side of each of those curves the region lies on, one entry per loop and in the
+        /// same order as its loop; a loop that states no sides sweeps whatever its curves alone
+        /// bound.
+        sides: Vec<Vec<F3dSidedCurve>>,
+    },
     /// A selection this import cannot restate as profiles by position or by curves: why.
     Unresolved { reason: String },
+}
+
+/// One curve of a profile's outer loop and the side of it the region lies on, as the file's
+/// boundary states it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct F3dSidedCurve {
+    /// The identity the file gives the curve, which [`F3dCurve::id`] repeats.
+    pub curve: String,
+    pub side: F3dCurveSide,
+}
+
+/// The side of a sketch curve a region lies on: inside or outside a circle or an arc (toward its
+/// centre or away from it), left or right of a line from its start to its end, or both sides, where
+/// the ring runs along the curve on one side and on the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum F3dCurveSide {
+    Inside,
+    Outside,
+    Left,
+    Right,
+    Both,
 }
 
 /// How an extrude combines with the bodies already there.
@@ -399,7 +428,8 @@ pub fn f3d_timeline(bytes: &[u8], file: &str) -> Result<F3dTimeline, String> {
     over_limit(model.sketches.len(), MAX_SKETCHES, file, "sketches")?;
     over_limit(model.sketch_entities.len(), MAX_CURVES, file, "sketch curves")?;
 
-    let read = features_of(model);
+    let sketches = sketches_of(model);
+    let read = features_of(model, &sketches);
     let unread = unread_items(&read, &items);
     // One timeline: the features the decode read and the items it could not are one list, and the
     // list as a whole is under the cap.
@@ -413,7 +443,7 @@ pub fn f3d_timeline(bytes: &[u8], file: &str) -> Result<F3dTimeline, String> {
             let names: HashMap<&str, String> = model.features.iter().map(|feature| (feature.id.as_str(), name_of(feature))).collect();
             model.parameters.iter().map(|parameter| parameter_of(parameter, &names)).collect()
         },
-        sketches: sketches_of(model),
+        sketches,
         features,
         warnings: Vec::new(),
         notes: report
@@ -427,6 +457,34 @@ pub fn f3d_timeline(bytes: &[u8], file: &str) -> Result<F3dTimeline, String> {
         timeline.warnings.push(format!("{file}: the design's history holds no feature this import can express"));
     }
     Ok(timeline)
+}
+
+/// Points along one piece of a curve, from the first parameter to the second, the first point of
+/// the piece left out because the piece before it ends there. `None` for a curve this import does
+/// not sample: an ellipse or a spline states no side of itself here.
+fn piece_samples(geometry: &F3dCurveGeometry, from: f64, to: f64, reversed: bool) -> Option<Vec<[f64; 2]>> {
+    const STEPS: usize = 16;
+    let (from, to) = if reversed { (to, from) } else { (from, to) };
+    let at = |parameter: f64| -> Option<[f64; 2]> {
+        match geometry {
+            F3dCurveGeometry::Line { start, end } => Some([start[0] + (end[0] - start[0]) * parameter, start[1] + (end[1] - start[1]) * parameter]),
+            F3dCurveGeometry::Circle { center, radius } | F3dCurveGeometry::Arc { center, radius, .. } => {
+                Some([center[0] + radius * parameter.cos(), center[1] + radius * parameter.sin()])
+            }
+            _ => None,
+        }
+    };
+    (1..=STEPS).map(|step| at(from + (to - from) * step as f64 / STEPS as f64)).collect()
+}
+
+/// The signed area of a ring's points: positive for a ring that runs counter-clockwise.
+fn signed_area(points: &[[f64; 2]]) -> f64 {
+    let mut sum = 0.0;
+    for (index, [x, y]) in points.iter().enumerate() {
+        let [next_x, next_y] = points[(index + 1) % points.len()];
+        sum += x * next_y - next_x * y;
+    }
+    sum / 2.0
 }
 
 /// The error a decode returns when `count` of `what` passes `max`, and `Ok` when it does not.
@@ -550,7 +608,7 @@ fn uv(p: &cadmpeg_ir::math::Point2) -> [f64; 2] {
 }
 
 /// The file's features in construction order, each classified.
-fn features_of(model: &Model) -> Vec<F3dFeature> {
+fn features_of(model: &Model, sketches: &[F3dSketch]) -> Vec<F3dFeature> {
     // The names first: a feature's inputs are other features, and the report names them the way
     // the timeline does.
     let names: HashMap<&str, String> = model.features.iter().map(|feature| (feature.id.as_str(), name_of(feature))).collect();
@@ -560,7 +618,7 @@ fn features_of(model: &Model) -> Vec<F3dFeature> {
         .map(|feature| {
             let operation = feature.evaluation.definition().operation();
             let (kind, status) = classify(feature, operation);
-            let definition = definition_of(operation);
+            let definition = definition_of(operation, sketches);
             F3dFeature {
                 name: name_of(feature),
                 ordinal: feature.ordinal,
@@ -579,13 +637,13 @@ fn features_of(model: &Model) -> Vec<F3dFeature> {
 }
 
 /// What a feature builds, where this import has a neutral definition for its family.
-fn definition_of(operation: &FeatureOperation) -> F3dFeatureDefinition {
+fn definition_of(operation: &FeatureOperation, sketches: &[F3dSketch]) -> F3dFeatureDefinition {
     match operation {
         FeatureOperation::Sketch { sketch } => match sketch.id() {
             Some(id) => F3dFeatureDefinition::Sketch { sketch: id.as_str().to_string() },
             None => F3dFeatureDefinition::None,
         },
-        FeatureOperation::Extrude { profile, direction, extent, op, .. } => match extrude_of(profile, direction, extent, op) {
+        FeatureOperation::Extrude { profile, direction, extent, op, .. } => match extrude_of(profile, direction, extent, op, sketches) {
             Some(extrude) => F3dFeatureDefinition::Extrude(extrude),
             None => F3dFeatureDefinition::None,
         },
@@ -596,8 +654,14 @@ fn definition_of(operation: &FeatureOperation) -> F3dFeatureDefinition {
 /// An extrude's profile, distance, direction and operation, where they state one this rebuild can
 /// make: a profile by the sketch's own profile positions, one blind side, and a known operation.
 /// Anything else is `None`, and the rebuild then leaves the whole history to the import.
-fn extrude_of(profile: &ProfileRef, direction: &ExtrudeDirection, extent: &ExtrudeExtent, op: &BooleanOp) -> Option<F3dExtrude> {
-    let (sketch, profile) = match profile_selection(profile) {
+fn extrude_of(
+    profile: &ProfileRef,
+    direction: &ExtrudeDirection,
+    extent: &ExtrudeExtent,
+    op: &BooleanOp,
+    sketches: &[F3dSketch],
+) -> Option<F3dExtrude> {
+    let (sketch, profile) = match profile_selection(profile, sketches) {
         Ok(selection) => selection,
         Err((reason, sketch)) => return Some(unresolved_extrude(reason, sketch)),
     };
@@ -637,25 +701,34 @@ fn profile_sketch(profile: &ProfileRef) -> Option<&SketchId> {
 /// The sketch and profile an extrude sweeps, or why this import cannot restate the profile. The
 /// sketch id is kept even when the profile is not: the refusal then names the profile, not a sketch
 /// it never looked up.
-fn profile_selection(profile: &ProfileRef) -> Result<(String, F3dProfileSel), (String, String)> {
+///
+/// A region the file states as a boundary is stated by the curves its ring runs on and the side of
+/// each the region lies on: two regions the same curves bound are told apart by those sides.
+fn profile_selection(profile: &ProfileRef, sketches: &[F3dSketch]) -> Result<(String, F3dProfileSel), (String, String)> {
     let sketch = profile_sketch(profile).map(|sketch| sketch.as_str().to_string()).unwrap_or_default();
+    let source = sketches.iter().find(|candidate| candidate.id == sketch);
     match profile {
         ProfileRef::Planar(PlanarProfileRef::Sketch(_)) => Ok((sketch, F3dProfileSel::All)),
         ProfileRef::Planar(PlanarProfileRef::SketchProfiles { profiles, .. }) => Ok((sketch, F3dProfileSel::Indices(profiles.as_slice().to_vec()))),
         ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) => {
             let mut indices = Vec::new();
             let mut loops: Vec<Vec<String>> = Vec::new();
+            let mut sides: Vec<Vec<F3dSidedCurve>> = Vec::new();
             for region in regions.as_slice() {
                 match region {
                     SketchProfileRegion::Loops { loops: whole } => indices.push(whole.outer()),
                     // A hole boundary is no profile of its own: the rebuild finds it inside the
                     // outer loop it is cut from.
-                    SketchProfileRegion::Trimmed { outer_boundary, .. } => loops.push(boundary_curves(outer_boundary.as_slice())),
+                    SketchProfileRegion::Trimmed { outer_boundary, .. } => {
+                        let (curves, loop_sides) = trimmed_loop(outer_boundary.as_slice(), source);
+                        loops.push(curves);
+                        sides.push(loop_sides);
+                    }
                 }
             }
             match (indices.is_empty(), loops.is_empty()) {
                 (false, true) => Ok((sketch, F3dProfileSel::Indices(indices))),
-                (true, false) => Ok((sketch, F3dProfileSel::Curves { loops })),
+                (true, false) => Ok((sketch, F3dProfileSel::Curves { loops, sides })),
                 // A selection holding both kinds is stated by neither: refuse it rather than sweep
                 // one kind of region and drop the other.
                 _ => Err(("its profile mixes whole-loop and trimmed sketch regions".to_string(), sketch)),
@@ -665,10 +738,14 @@ fn profile_selection(profile: &ProfileRef) -> Result<(String, F3dProfileSel), (S
     }
 }
 
-/// The sketch entities a boundary runs on, each named once in the order it is met: a ring names a
-/// curve once per piece it runs on it, and the rebuild finds a region by the curves it bounds, so a
-/// curve listed twice says nothing more.
-fn boundary_curves(boundary: &[SketchProfileBoundaryUse]) -> Vec<String> {
+/// A trimmed region's outer ring as the rebuild states a profile: the entities the ring runs on,
+/// each once in the order it is met, and the side of each the region lies on.
+///
+/// The sides are empty when the ring cannot be read — a curve this import does not draw, an ellipse
+/// or a spline, a ring that encloses nothing — which leaves the profile stated by its curves alone,
+/// exactly as a region whose sides say nothing. A curve listed twice says nothing more than once,
+/// and a ring that runs along the same curve on one side and on the other lies on both.
+fn trimmed_loop(boundary: &[SketchProfileBoundaryUse], source: Option<&F3dSketch>) -> (Vec<String>, Vec<F3dSidedCurve>) {
     let mut curves: Vec<String> = Vec::with_capacity(boundary.len());
     for used in boundary {
         let entity = used.entity.as_str().to_string();
@@ -676,7 +753,57 @@ fn boundary_curves(boundary: &[SketchProfileBoundaryUse]) -> Vec<String> {
             curves.push(entity);
         }
     }
-    curves
+    let Some(source) = source else { return (curves, Vec::new()) };
+    // The ring's points and, per piece, the two sides of its curve it can lie on.
+    let mut ring: Vec<[f64; 2]> = Vec::new();
+    let mut pieces: Vec<(&str, bool, F3dCurveSide, F3dCurveSide)> = Vec::with_capacity(boundary.len());
+    for used in boundary {
+        let Some(curve) = source.curves.iter().find(|curve| curve.id == used.entity.as_str()) else { return (curves, Vec::new()) };
+        let Some(geometry) = curve.geometry.as_ref() else { return (curves, Vec::new()) };
+        let Some((towards, away)) = sides_beside(geometry) else { return (curves, Vec::new()) };
+        let [from, to] = used.parameter_range.endpoints();
+        let Some(points) = piece_samples(geometry, from, to, used.reversed) else { return (curves, Vec::new()) };
+        ring.extend(points);
+        pieces.push((used.entity.as_str(), used.reversed, towards, away));
+    }
+    let area = signed_area(&ring);
+    // A ring that encloses nothing states no side: there is no region to lie beside its curves.
+    if ring.len() < 3 || area.abs() < 1e-9 {
+        return (curves, Vec::new());
+    }
+    let counter_clockwise = area > 0.0;
+    let mut sides: Vec<F3dSidedCurve> = Vec::with_capacity(pieces.len());
+    for (curve, reversed, towards, away) in pieces {
+        // The region lies on the left of a ring that runs counter-clockwise and on the right of one
+        // that runs clockwise; that is the curve's own left or inside when the ring runs along it
+        // as it is stored, and the other side when it runs against it.
+        let side = if counter_clockwise == !reversed { towards } else { away };
+        add_side(&mut sides, curve, side);
+    }
+    (curves, sides)
+}
+
+/// The two sides a region can lie on beside one curve: left and right of a line, inside and outside
+/// a circle or an arc, `towards` naming the side a ring that runs along the curve turns its region
+/// to. `None` for a curve whose side this import does not state.
+fn sides_beside(geometry: &F3dCurveGeometry) -> Option<(F3dCurveSide, F3dCurveSide)> {
+    match geometry {
+        F3dCurveGeometry::Line { .. } => Some((F3dCurveSide::Left, F3dCurveSide::Right)),
+        F3dCurveGeometry::Circle { .. } | F3dCurveGeometry::Arc { .. } => Some((F3dCurveSide::Inside, F3dCurveSide::Outside)),
+        _ => None,
+    }
+}
+
+/// Record that the region lies on `side` of `curve`: a curve the ring runs along once is named once,
+/// and one it runs along on either side is named on both.
+fn add_side(sides: &mut Vec<F3dSidedCurve>, curve: &str, side: F3dCurveSide) {
+    if let Some(named) = sides.iter_mut().find(|named| named.curve == curve) {
+        if named.side != side {
+            named.side = F3dCurveSide::Both;
+        }
+        return;
+    }
+    sides.push(F3dSidedCurve { curve: curve.to_string(), side });
 }
 
 /// An extrude whose profile or extent this import cannot restate: the sketch it names is kept, the
@@ -819,7 +946,7 @@ mod tests {
         let region = SketchProfileRegion::loops(0, Vec::new()).expect("an outer loop");
         let regions = SketchProfileRegions::try_from(vec![region]).expect("one region");
         let profile = ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch: sketch.clone(), regions });
-        let (id, selection) = profile_selection(&profile).expect("a whole-loop region is restated");
+        let (id, selection) = profile_selection(&profile, &[]).expect("a whole-loop region is restated");
         assert_eq!(id, sketch.as_str());
         assert_eq!(selection, F3dProfileSel::Indices(vec![0]));
         assert_eq!(profile_sketch(&profile), Some(&sketch));
@@ -834,33 +961,89 @@ mod tests {
         }
     }
 
-    /// A trimmed region names no whole loop: its ring switches curves where the sketch's curves
-    /// cross, so the profile is stated as the entities the ring runs on, each named once in the
-    /// order it is met. A selection holding both kinds of region is stated by neither and says so.
-    #[test]
-    fn a_trimmed_region_states_the_entities_its_boundary_runs_on() {
-        let sketch = SketchId::mint("synthetic:test:sketch#trimmed").expect("a valid sketch id");
-        let region = SketchProfileRegion::trimmed(vec![boundary("e1", 0.0, 0.5), boundary("e2", 0.25, 1.0), boundary("e1", 0.5, 1.0)], Vec::new())
-            .expect("a trimmed region");
+    /// The sketch the boundaries below name: a line along `y = 0` from `(-1, 0)` to `(1, 0)`, and
+    /// the unit circle about the origin, counter-clockwise from angle zero.
+    fn sided_sketch() -> F3dSketch {
+        let curve =
+            |id: &str, kind, geometry| F3dCurve { id: format!("synthetic:test:entity#{id}"), kind, construction: false, geometry: Some(geometry) };
+        F3dSketch {
+            id: "synthetic:test:sketch#trimmed".to_string(),
+            name: "Sketch 1".to_string(),
+            plane: None,
+            curves: vec![
+                curve("e1", F3dCurveKind::Line, F3dCurveGeometry::Line { start: [-1.0, 0.0], end: [1.0, 0.0] }),
+                curve("e2", F3dCurveKind::Circle, F3dCurveGeometry::Circle { center: [0.0, 0.0], radius: 1.0 }),
+            ],
+            profiles: Vec::new(),
+            constraints: 0,
+            profile_count: 0,
+        }
+    }
+
+    /// The lower half of the unit circle as a trimmed region: the line across it and the arc that
+    /// closes it, each use saying whether the ring runs along its curve or against it.
+    fn lower_half(line_reversed: bool, arc_reversed: bool) -> SketchProfileRegion {
+        let (line, arc) = (boundary("e1", 0.0, 1.0), boundary("e2", std::f64::consts::PI, std::f64::consts::TAU));
+        SketchProfileRegion::trimmed(
+            vec![SketchProfileBoundaryUse { reversed: line_reversed, ..line }, SketchProfileBoundaryUse { reversed: arc_reversed, ..arc }],
+            Vec::new(),
+        )
+        .expect("a trimmed region")
+    }
+
+    fn selection_of(region: SketchProfileRegion, sketch: &F3dSketch) -> (String, F3dProfileSel) {
+        let id = SketchId::mint(&sketch.id).expect("a valid sketch id");
         let profile = ProfileRef::Planar(PlanarProfileRef::SketchRegions {
-            sketch: sketch.clone(),
+            sketch: id,
             regions: SketchProfileRegions::try_from(vec![region]).expect("one region"),
         });
-        let (id, selection) = profile_selection(&profile).expect("a trimmed region is restated by its curves");
-        assert_eq!(id, sketch.as_str());
-        assert_eq!(
-            selection,
-            F3dProfileSel::Curves { loops: vec![vec!["synthetic:test:entity#e1".to_string(), "synthetic:test:entity#e2".to_string()]] }
-        );
+        profile_selection(&profile, std::slice::from_ref(sketch)).expect("a trimmed region is restated by its curves and sides")
+    }
+
+    /// A trimmed region names no whole loop: its ring switches curves where the sketch's curves
+    /// cross, so the profile is stated as the entities the ring runs on and the side of each the
+    /// region lies on. The same region states the same sides whichever way its ring is written, and
+    /// a selection holding both kinds of region is stated by neither and says so.
+    #[test]
+    fn a_trimmed_region_states_the_entities_and_sides_its_boundary_runs_on() {
+        let sketch = sided_sketch();
+        let curves = vec!["synthetic:test:entity#e1".to_string(), "synthetic:test:entity#e2".to_string()];
+        let sides = vec![
+            F3dSidedCurve { curve: "synthetic:test:entity#e1".to_string(), side: F3dCurveSide::Right },
+            F3dSidedCurve { curve: "synthetic:test:entity#e2".to_string(), side: F3dCurveSide::Inside },
+        ];
+        for (line_reversed, arc_reversed) in [(false, true), (true, false)] {
+            let (id, selection) = selection_of(lower_half(line_reversed, arc_reversed), &sketch);
+            assert_eq!(id, sketch.id);
+            assert_eq!(selection, F3dProfileSel::Curves { loops: vec![curves.clone()], sides: vec![sides.clone()] });
+        }
+
+        // A ring this import cannot sample states no side: the profile is its curves alone.
+        let only_ids = F3dSketch { curves: Vec::new(), ..sketch.clone() };
+        let (_, selection) = selection_of(lower_half(false, true), &only_ids);
+        assert_eq!(selection, F3dProfileSel::Curves { loops: vec![curves.clone()], sides: vec![Vec::new()] });
 
         let mixed = SketchProfileRegions::try_from(vec![
             SketchProfileRegion::loops(0, Vec::new()).expect("an outer loop"),
             SketchProfileRegion::trimmed(vec![boundary("e1", 0.0, 1.0)], Vec::new()).expect("a trimmed region"),
         ])
         .expect("two distinct regions");
-        let profile = ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch: sketch.clone(), regions: mixed });
-        let (reason, id) = profile_selection(&profile).expect_err("a mixed selection is stated by neither kind");
-        assert_eq!(id, sketch.as_str(), "the refusal still names the sketch");
+        let sketch_id = SketchId::mint(&sketch.id).expect("a valid sketch id");
+        let profile = ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch: sketch_id, regions: mixed });
+        let (reason, id) = profile_selection(&profile, std::slice::from_ref(&sketch)).expect_err("a mixed selection is stated by neither kind");
+        assert_eq!(id, sketch.id, "the refusal still names the sketch");
         assert!(reason.contains("mixes"), "{reason}");
+    }
+
+    /// A curve the ring runs along twice is named once, on both sides when the region lies on one
+    /// side of it in one piece and on the other in the next.
+    #[test]
+    fn a_curve_the_ring_runs_along_twice_is_named_both_ways() {
+        let mut sides = Vec::new();
+        add_side(&mut sides, "a", F3dCurveSide::Left);
+        add_side(&mut sides, "a", F3dCurveSide::Left);
+        assert_eq!(sides, vec![F3dSidedCurve { curve: "a".to_string(), side: F3dCurveSide::Left }]);
+        add_side(&mut sides, "a", F3dCurveSide::Right);
+        assert_eq!(sides, vec![F3dSidedCurve { curve: "a".to_string(), side: F3dCurveSide::Both }]);
     }
 }

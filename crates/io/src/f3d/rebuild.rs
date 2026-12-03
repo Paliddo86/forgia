@@ -19,12 +19,17 @@
 use std::collections::HashMap;
 
 use solidcraft_doc::sketch::{CurveKind, Sketch};
-use solidcraft_doc::{Direction, Document, Expr, Extent, ExtrudeConvention, FeatureKind, Operation, PlaneRef, ProfileSel, SketchId};
+use solidcraft_doc::{
+    CurveSide, Direction, Document, Expr, Extent, ExtrudeConvention, FeatureKind, Operation, PlaneRef, ProfileSel, SidedCurve, SketchId,
+};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::api::record::{Plane, Vec2, Vec3};
 use solidcraft_kernel::measure;
 
-use super::timeline::{F3dCurveGeometry, F3dExtrude, F3dFeatureDefinition, F3dLoop, F3dOperation, F3dPlane, F3dProfileSel, F3dSketch, F3dTimeline};
+use super::timeline::{
+    F3dCurveGeometry, F3dCurveSide, F3dExtrude, F3dFeatureDefinition, F3dLoop, F3dOperation, F3dPlane, F3dProfileSel, F3dSidedCurve, F3dSketch,
+    F3dTimeline,
+};
 
 /// A volume may differ from the file's by this share and still be the same part.
 const VOLUME_SHARE: f64 = 1e-3;
@@ -483,7 +488,7 @@ fn extent_of(extrude: &F3dExtrude, distance: Option<(&str, f64)>) -> Extent {
 fn profiles_of(profile: &F3dProfileSel, source: &F3dSketch, ids: &HashMap<String, String>) -> Result<ProfileSel, String> {
     let chosen: Vec<&F3dLoop> = match profile {
         F3dProfileSel::Unresolved { reason } => return Err(format!("its profiles are not stated as profile positions: {reason}")),
-        F3dProfileSel::Curves { loops } => return curves_of(loops, ids),
+        F3dProfileSel::Curves { loops, sides } => return curves_of(loops, sides, ids),
         F3dProfileSel::All => outlines(source),
         F3dProfileSel::Indices(indices) => {
             let mut chosen = Vec::new();
@@ -512,7 +517,10 @@ fn profiles_of(profile: &F3dProfileSel, source: &F3dSketch, ids: &HashMap<String
 /// A selection the file states as boundaries, as the profiles those curves bound: each sketch
 /// entity by the name the rebuild gave it, and a curve the sketch does not draw is the reason the
 /// profile cannot be swept.
-fn curves_of(loops: &[Vec<String>], ids: &HashMap<String, String>) -> Result<ProfileSel, String> {
+///
+/// The sides come over with the loops that state them, one entry per loop: where a region's sides
+/// name it, the profile the curves alone cannot tell from its twin is found again by them.
+fn curves_of(loops: &[Vec<String>], sides: &[Vec<F3dSidedCurve>], ids: &HashMap<String, String>) -> Result<ProfileSel, String> {
     let mut mapped = Vec::with_capacity(loops.len());
     for loop_ids in loops {
         let mut curves = Vec::with_capacity(loop_ids.len());
@@ -521,7 +529,28 @@ fn curves_of(loops: &[Vec<String>], ids: &HashMap<String, String>) -> Result<Pro
         }
         mapped.push(curves);
     }
-    Ok(ProfileSel::Curves { loops: mapped, sides: Vec::new() })
+    let mut mapped_sides = Vec::new();
+    for loop_sides in sides {
+        let mut named = Vec::with_capacity(loop_sides.len());
+        for sided in loop_sides {
+            let curve =
+                ids.get(&sided.curve).cloned().ok_or_else(|| format!("its profile names a curve the sketch does not draw ({})", sided.curve))?;
+            named.push(SidedCurve { curve, side: side_of(sided.side) });
+        }
+        mapped_sides.push(named);
+    }
+    Ok(ProfileSel::Curves { loops: mapped, sides: mapped_sides })
+}
+
+/// The side a region lies on, as our own profiles state it.
+fn side_of(side: F3dCurveSide) -> CurveSide {
+    match side {
+        F3dCurveSide::Inside => CurveSide::Inside,
+        F3dCurveSide::Outside => CurveSide::Outside,
+        F3dCurveSide::Left => CurveSide::Left,
+        F3dCurveSide::Right => CurveSide::Right,
+        F3dCurveSide::Both => CurveSide::Both,
+    }
 }
 
 /// The chains of a sketch that are not inside another: one per region it draws.
