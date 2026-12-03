@@ -1183,6 +1183,130 @@ fn f3d_native_parameters_drive_the_features_they_name() {
     assert!(rel(volume(&f3d_features_of(&wide, &reference), "Extrude 1"), 20000.0) < 1e-9, "d1 does not drive the sketch yet");
 }
 
+/// A profile turned a full turn about a line in its own plane sweeps the ring between the radii it
+/// spans: the square drawn twenty to thirty millimetres from the axis, ten deep, becomes the two
+/// cylinders and the two annuli between them. The design it leaves states the file's axis and a
+/// full turn of it, and the timeline keeps its order.
+#[test]
+fn f3d_native_a_revolve_turns_its_profile_a_full_turn() {
+    use super::timeline::{F3dCurveGeometry, F3dFeature, F3dFeatureDefinition, F3dOperation, F3dProfileSel, F3dRevolve};
+    let (mut timeline, _) = square_history();
+    // The square, drawn twenty to thirty millimetres from the axis instead of on its corner.
+    let corners = [[20.0, 25.0], [30.0, 25.0], [30.0, 35.0], [20.0, 35.0]];
+    for (i, curve) in timeline.sketches[0].curves.iter_mut().enumerate() {
+        curve.geometry = Some(F3dCurveGeometry::Line { start: corners[i], end: corners[(i + 1) % 4] });
+    }
+    timeline.features[1] = F3dFeature {
+        name: "Revolve 1".to_string(),
+        ordinal: 1,
+        kind: F3dFeatureKind::Revolve,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        status: F3dFeatureStatus::Decoded,
+        definition: F3dFeatureDefinition::Revolve(F3dRevolve {
+            sketch: timeline.sketches[0].id.clone(),
+            profile: F3dProfileSel::All,
+            angle: std::f64::consts::TAU,
+            axis_origin: [0.0; 3],
+            axis_direction: [0.0, 1.0, 0.0],
+            operation: F3dOperation::NewBody,
+        }),
+    };
+    // Pappus: the hundred square millimetres at a centroid radius of twenty-five, turned around.
+    let ring = 5000.0 * std::f64::consts::PI;
+    let reference = crate::F3dMetric {
+        name: "Body 1".into(),
+        volume: ring,
+        area: 2000.0 * std::f64::consts::PI,
+        bbox_min: [-30.0, 25.0, -30.0],
+        bbox_max: [30.0, 35.0, 30.0],
+        centroid: [0.0, 30.0, 0.0],
+        faces: 4,
+        closed: true,
+    };
+    let native = crate::f3d_native_design(&timeline, std::slice::from_ref(&reference)).expect("the square turns about the axis beside it");
+    assert!(rel(native.body.volume, ring) < 1e-6, "{:?}", native.body);
+    assert_eq!(native.body.faces, 4);
+    assert!(native.body.closed);
+    assert_eq!(native.features.len(), 2);
+    assert!(native.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)), "{:?}", native.features);
+    assert_eq!(native.features[1].name, "Revolve 1", "the turn keeps the file's order");
+
+    let solidcraft_doc::FeatureKind::Revolve { axis, angle, profiles, operation, .. } = &native.doc.features[1].kind else {
+        panic!("the second feature is the revolution")
+    };
+    assert_eq!(angle, &solidcraft_doc::Expr::from("360 deg"), "a full turn, in the degrees a design states it in");
+    assert_eq!(profiles, &solidcraft_doc::ProfileSel::All);
+    assert_eq!(operation, &solidcraft_doc::Operation::NewBody);
+    let solidcraft_doc::AxisRef::Line { origin, dir } = axis else { panic!("the axis is the file's own line, not {axis:?}") };
+    assert_eq!(origin, &solidcraft_doc::point_expr(solidcraft_kernel::api::record::Vec3::new(0.0, 0.0, 0.0)));
+    assert_eq!(dir, &solidcraft_doc::Dir(solidcraft_kernel::api::record::Vec3::new(0.0, 1.0, 0.0)));
+}
+
+/// The corpus' two revolutions: a rectangle drawn thirty to sixty millimetres from the axis, forty
+/// millimetres deep, turned a full turn — the ring of 339,292.007 mm³ in four faces, closed.
+///
+/// `revolve.f3d` is that ring and nothing else, so its history is rebuilt whole. `revolve-cut.f3d`
+/// turns the same ring and then cuts it with an extrude that ends at a face of it — a termination
+/// this import does not restate — so the revolution builds and the cut is refused by name.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_native_revolve() {
+    // `SOLIDCRAFT_F3D=revolve.f3d cargo test -p solidcraft-io -- --ignored f3d_native_revolve`.
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    // The variable names one file at a time, and the batch that runs the other tests hands it
+    // portachiavi: a file with no revolution in it is one this test says nothing about.
+    if !timeline.features.iter().any(|feature| matches!(feature.kind, F3dFeatureKind::Revolve)) {
+        println!("{path} holds no revolution: this test reads revolve.f3d and revolve-cut.f3d");
+        return;
+    }
+    let reference = f3d_reference_bodies(&bytes, &path);
+    let reference = &reference[0];
+    println!("\n=== {path} ===");
+    println!("file body: {:.3} mm³, {:.3} mm², {} faces, closed {}", reference.volume, reference.area, reference.faces, reference.closed);
+    let features = f3d_features_of(&timeline, std::slice::from_ref(reference));
+    for feature in &features {
+        println!(
+            "  {} ({}) {}{:?}",
+            feature.name,
+            feature.kind,
+            match &feature.body {
+                Some(body) => format!("{:.3} mm³, {} faces, ", body.volume, body.faces),
+                None => String::new(),
+            },
+            feature.status
+        );
+    }
+    // The turn itself, whatever follows it: the ring the file draws, thirty to sixty millimetres
+    // about the axis and forty deep, in four faces.
+    let turn = features.iter().find(|feature| feature.kind == "revolve").expect("the file turns a profile");
+    let turn = turn.body.as_ref().expect("the revolution builds");
+    assert!(rel(turn.volume, 339292.007) < 1e-6, "{turn:?}");
+    assert_eq!(turn.faces, 4, "{turn:?}");
+    assert!(turn.closed, "{turn:?}");
+    assert_eq!(turn.bbox_min, [-60.0, -60.0, 25.0], "{turn:?}");
+    assert_eq!(turn.bbox_max, [60.0, 60.0, 65.0], "{turn:?}");
+    assert_eq!(features.iter().map(|feature| feature.kind.as_str()).take(2).collect::<Vec<_>>(), ["sketch", "revolve"]);
+
+    if timeline.features.iter().any(|feature| matches!(feature.kind, F3dFeatureKind::Extrude)) {
+        let refusal = crate::f3d_native_design(&timeline, std::slice::from_ref(reference)).expect_err("the cut after the turn is not rebuilt");
+        print!("{}", refusal.report());
+        assert!(
+            refusal.reasons.iter().any(|reason| reason.contains("Estrusione 1: its side does not end at a blind distance")),
+            "{:?}",
+            refusal.reasons
+        );
+        return;
+    }
+    let native = crate::f3d_native_design(&timeline, std::slice::from_ref(reference)).expect("a ring turned about the file's axis");
+    assert_eq!(native.features.len(), 2);
+    assert!(rel(native.body.volume, 339292.007) < 1e-6, "{:?}", native.body);
+    assert_eq!(native.body.faces, 4);
+    assert!(native.body.closed);
+}
+
 /// A file whose history this import does not rebuild opens as its body, with the report saying
 /// why — never as a native design with a dead body behind it.
 #[test]

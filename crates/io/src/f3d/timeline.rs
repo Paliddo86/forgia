@@ -19,8 +19,8 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::{
-    BooleanOp, DesignParameter, ExtrudeDirection, ExtrudeExtent, Feature, FeatureOperation, LinearTermination, NativeFeatureKind, ParameterValue,
-    PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
+    AngularTermination, BooleanOp, DesignParameter, ExtrudeDirection, ExtrudeExtent, Feature, FeatureOperation, LinearTermination, NativeFeatureKind,
+    ParameterValue, PlanarProfileRef, ProfileRef, RevolveConstruction, RevolveExtent, SketchProfileBoundaryUse, SketchProfileRegion,
 };
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
@@ -238,6 +238,7 @@ pub enum F3dFeatureDefinition {
         sketch: String,
     },
     Extrude(F3dExtrude),
+    Revolve(F3dRevolve),
     /// A family this import has no neutral definition for, or a feature with nothing to build.
     None,
 }
@@ -253,6 +254,22 @@ pub struct F3dExtrude {
     pub distance: f64,
     /// Whether it sweeps against the profile's normal.
     pub reversed: bool,
+    pub operation: F3dOperation,
+}
+
+/// A revolve, as the file states it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct F3dRevolve {
+    /// The identity of the sketch whose profiles it turns ([`F3dSketch::id`]).
+    pub sketch: String,
+    /// Which of that sketch's profiles it turns.
+    pub profile: F3dProfileSel,
+    /// The angle turned, in radians, positive; the only turn this import restates is a full one.
+    pub angle: f64,
+    /// A point on the axis, in millimetres, in model space.
+    pub axis_origin: [f64; 3],
+    /// The axis direction, unit length, in model space.
+    pub axis_direction: [f64; 3],
     pub operation: F3dOperation,
 }
 
@@ -647,6 +664,7 @@ fn definition_of(operation: &FeatureOperation, sketches: &[F3dSketch]) -> F3dFea
             Some(extrude) => F3dFeatureDefinition::Extrude(extrude),
             None => F3dFeatureDefinition::None,
         },
+        FeatureOperation::Revolve { construction, op } => revolved_of(construction, op, sketches),
         _ => F3dFeatureDefinition::None,
     }
 }
@@ -676,14 +694,65 @@ fn extrude_of(
     let LinearTermination::Blind { length } = &side.termination else {
         return Some(unresolved_extrude("its side does not end at a blind distance".to_string(), sketch));
     };
-    let operation = match op {
-        BooleanOp::NewBody => F3dOperation::NewBody,
-        BooleanOp::Join => F3dOperation::Join,
-        BooleanOp::Cut => F3dOperation::Cut,
-        BooleanOp::Intersect => F3dOperation::Intersect,
-        BooleanOp::Unresolved => return Some(unresolved_extrude("its operation is unresolved".to_string(), sketch)),
+    let operation = match operation_form(op) {
+        Some(operation) => operation,
+        None => return Some(unresolved_extrude("its operation is unresolved".to_string(), sketch)),
     };
     Some(F3dExtrude { sketch, profile, distance: length.get(), reversed, operation })
+}
+
+/// A revolve's profile, angle, axis and operation, where they state one this rebuild can make: a
+/// profile it can select, a full turn, an axis the decode placed in model space, and a known
+/// operation.
+///
+/// A turn short of a full one is not rebuilt: the file turns the profile right-handed about the axis
+/// it states, and a profile swept on one side of its sketch does not say which of those sides it
+/// lands on here, so a partial turn would be a guess. A full turn lands on both, so the sense it
+/// turns in makes no difference to the body.
+fn revolved_of(construction: &RevolveConstruction, op: &BooleanOp, sketches: &[F3dSketch]) -> F3dFeatureDefinition {
+    let RevolveConstruction::Resolved { profile, axis, extent, solid, .. } = construction else {
+        return F3dFeatureDefinition::Revolve(unresolved_revolve("its profile or axis could not be read".to_string(), String::new()));
+    };
+    if *solid == Some(false) {
+        return F3dFeatureDefinition::Revolve(unresolved_revolve("it turns a surface rather than a solid".to_string(), String::new()));
+    }
+    // The file states a revolve's profile as a planar selection already; the restatement is shared
+    // with the extrude, which takes a whole profile reference.
+    let (sketch, profile) = match profile_selection(&ProfileRef::Planar(profile.clone()), sketches) {
+        Ok(selection) => selection,
+        Err((reason, sketch)) => return F3dFeatureDefinition::Revolve(unresolved_revolve(reason, sketch)),
+    };
+    let RevolveExtent::OneSided { termination } = extent else {
+        return F3dFeatureDefinition::Revolve(unresolved_revolve("it turns on two sides, or symmetrically".to_string(), sketch));
+    };
+    let AngularTermination::Angle { angle } = termination else {
+        return F3dFeatureDefinition::Revolve(unresolved_revolve("its side does not end at an angle".to_string(), sketch));
+    };
+    let angle = angle.get();
+    if (angle - std::f64::consts::TAU).abs() > 1e-9 {
+        let reason = format!("it turns {:.3}°, and a turn short of a full one lands on a side this import has not restated", angle.to_degrees());
+        return F3dFeatureDefinition::Revolve(unresolved_revolve(reason, sketch));
+    }
+    let Some(operation) = operation_form(op) else {
+        return F3dFeatureDefinition::Revolve(unresolved_revolve("its operation is unresolved".to_string(), sketch));
+    };
+    let origin = axis.origin.get();
+    let direction = axis.direction.get();
+    let length = direction.dot(direction).sqrt();
+    let axis_origin = [origin.x, origin.y, origin.z];
+    let axis_direction = [direction.x / length, direction.y / length, direction.z / length];
+    F3dFeatureDefinition::Revolve(F3dRevolve { sketch, profile, angle, axis_origin, axis_direction, operation })
+}
+
+/// The operation a feature combines its body with, `None` where the decode did not resolve it.
+fn operation_form(op: &BooleanOp) -> Option<F3dOperation> {
+    match op {
+        BooleanOp::NewBody => Some(F3dOperation::NewBody),
+        BooleanOp::Join => Some(F3dOperation::Join),
+        BooleanOp::Cut => Some(F3dOperation::Cut),
+        BooleanOp::Intersect => Some(F3dOperation::Intersect),
+        BooleanOp::Unresolved => None,
+    }
 }
 
 /// The sketch an extrude's profile names, for every planar form that carries one.
@@ -812,6 +881,20 @@ fn unresolved_extrude(reason: String, sketch: String) -> F3dExtrude {
     F3dExtrude { sketch, profile: F3dProfileSel::Unresolved { reason }, distance: 0.0, reversed: false, operation: F3dOperation::NewBody }
 }
 
+/// A revolve whose profile, extent or operation this import cannot restate: the sketch it names is
+/// kept where the file said which one, the profile is [`F3dProfileSel::Unresolved`], and the reason
+/// says what was not mapped.
+fn unresolved_revolve(reason: String, sketch: String) -> F3dRevolve {
+    F3dRevolve {
+        sketch,
+        profile: F3dProfileSel::Unresolved { reason },
+        angle: 0.0,
+        axis_origin: [0.0; 3],
+        axis_direction: [0.0, 0.0, 1.0],
+        operation: F3dOperation::NewBody,
+    }
+}
+
 /// The wire name of a profile reference, for a reason line.
 fn profile_form(profile: &ProfileRef) -> String {
     let form = serde_json::to_value(profile).ok();
@@ -934,9 +1017,51 @@ fn family_of(operation: &FeatureOperation) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::features::SketchProfileRegions;
+    use cadmpeg_ir::features::{FeatureDirection3, RevolutionAxis, SketchProfileRegions};
     use cadmpeg_ir::geometry::DirectedParameterRange;
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::PositiveAngle;
     use cadmpeg_ir::sketches::SketchEntityId;
+
+    /// A revolve about the model's `Z` axis, turning `angle` radians from its sketch.
+    fn revolve_about_z(angle: f64) -> RevolveConstruction {
+        RevolveConstruction::Resolved {
+            profile: PlanarProfileRef::Sketch(SketchId::mint("synthetic:test:sketch#revolve").expect("a valid sketch id")),
+            axis: RevolutionAxis {
+                origin: cadmpeg_ir::features::FinitePoint3::ZERO,
+                direction: FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).expect("a direction"),
+                reference: None,
+            },
+            extent: RevolveExtent::OneSided {
+                termination: AngularTermination::Angle { angle: PositiveAngle::new(angle).expect("a positive angle") },
+            },
+            solid: Some(true),
+            face_maker: None,
+            fuse_order: None,
+            allow_multi_profile_faces: None,
+        }
+    }
+
+    /// A revolve states the axis the file placed and its angle; a turn short of a full one is
+    /// refused by name, because the side it sweeps is the file's own convention and not restated.
+    #[test]
+    fn a_revolve_states_the_files_axis_and_only_a_full_turn() {
+        let F3dFeatureDefinition::Revolve(revolve) = revolved_of(&revolve_about_z(std::f64::consts::TAU), &BooleanOp::NewBody, &[]) else {
+            panic!("a full turn about a placed axis is a revolve this import makes")
+        };
+        assert_eq!(revolve.sketch, "synthetic:test:sketch#revolve");
+        assert_eq!(revolve.profile, F3dProfileSel::All);
+        assert_eq!(revolve.angle, std::f64::consts::TAU);
+        assert_eq!(revolve.axis_origin, [0.0; 3]);
+        assert_eq!(revolve.axis_direction, [0.0, 0.0, 1.0]);
+        assert_eq!(revolve.operation, F3dOperation::NewBody);
+
+        let F3dFeatureDefinition::Revolve(partial) = revolved_of(&revolve_about_z(std::f64::consts::FRAC_PI_2), &BooleanOp::NewBody, &[]) else {
+            panic!("a short turn is stated, so the refusal names it")
+        };
+        let F3dProfileSel::Unresolved { reason } = &partial.profile else { panic!("a short turn states no profile to turn") };
+        assert!(reason.contains("90.000°") && reason.contains("full one"), "{reason}");
+    }
 
     /// A region-built profile keeps the sketch it names and becomes the loop positions the rebuild
     /// already sweeps by: the sketch is not thrown away when the profile is a region selection.

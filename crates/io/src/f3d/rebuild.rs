@@ -4,8 +4,9 @@
 //!
 //! [`super::timeline`] reads the file's parameters, solved sketches and features; this module turns
 //! them into a [`Document`] with one feature per timeline item, in the file's construction order —
-//! a [`FeatureKind::Sketch`] per sketch, a [`FeatureKind::Extrude`] per extrude, with the file's
-//! operation (new body, join, cut, intersect) and its blind distance.
+//! a [`FeatureKind::Sketch`] per sketch, a [`FeatureKind::Extrude`] per extrude with the file's
+//! operation (new body, join, cut, intersect) and its blind distance, and a [`FeatureKind::Revolve`]
+//! per revolve, turning its profile a full turn about the axis the file places.
 //!
 //! The rebuild is **all or nothing** ([`f3d_native_design`]): a feature this import cannot make, or
 //! a rebuilt body that does not measure up to the file's own, refuses the whole history with the
@@ -20,7 +21,8 @@ use std::collections::HashMap;
 
 use solidcraft_doc::sketch::{CurveKind, Sketch};
 use solidcraft_doc::{
-    CurveSide, Direction, Document, Expr, Extent, ExtrudeConvention, FeatureKind, Operation, PlaneRef, ProfileSel, SidedCurve, SketchId,
+    AxisRef, CurveSide, Dir, Direction, Document, Expr, Extent, ExtrudeConvention, FeatureKind, Operation, PlaneRef, ProfileSel, RevolveConvention,
+    SidedCurve, SketchId,
 };
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::api::record::{Plane, Vec2, Vec3};
@@ -307,28 +309,8 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                 sketch_regions.insert(source.id.as_str(), regions);
             }
             F3dFeatureDefinition::Extrude(extrude) => {
-                if let F3dProfileSel::Unresolved { reason } = &extrude.profile {
-                    return Err(format!("{}: {reason}", feature.name));
-                }
-                let sketch =
-                    *sketches.get(extrude.sketch.as_str()).ok_or_else(|| format!("{} sweeps a sketch that is not before it", feature.name))?;
-                let source = timeline
-                    .sketches
-                    .iter()
-                    .find(|candidate| candidate.id == extrude.sketch)
-                    .ok_or_else(|| format!("{} sweeps a sketch the decode did not read", feature.name))?;
-                let ids = curve_ids.get(extrude.sketch.as_str()).ok_or_else(|| format!("{} sweeps a sketch with no curves", feature.name))?;
-                let profiles = profiles_of(&extrude.profile, source, ids).map_err(|reason| format!("{}: {reason}", feature.name))?;
-                // A sketch swept whole is swept over the regions it draws, less the folds of them.
-                let profiles = if matches!(profiles, ProfileSel::All) {
-                    let regions = sketch_regions.get(extrude.sketch.as_str());
-                    match regions.map(Regions::selection) {
-                        Some(selection) => selection.map_err(|reason| format!("{}: {reason}", feature.name))?,
-                        None => profiles,
-                    }
-                } else {
-                    profiles
-                };
+                let (sketch, profiles) =
+                    swept_of(&sketches, &curve_ids, &sketch_regions, timeline, &feature.name, &extrude.sketch, &extrude.profile)?;
                 let kind = FeatureKind::Extrude {
                     sketch,
                     profiles,
@@ -338,16 +320,75 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                     thin: None,
                 };
                 let id = add(doc, kind, &feature.name)?;
-                if extrude.operation == F3dOperation::NewBody
-                    && let Some(made) = doc.feature_mut(id)
-                {
-                    made.body_names = vec![body.to_string()];
-                }
+                named_body(doc, id, extrude.operation, body);
+            }
+            F3dFeatureDefinition::Revolve(revolve) => {
+                let (sketch, profiles) =
+                    swept_of(&sketches, &curve_ids, &sketch_regions, timeline, &feature.name, &revolve.sketch, &revolve.profile)?;
+                let kind = FeatureKind::Revolve {
+                    sketch,
+                    profiles,
+                    axis: AxisRef::Line {
+                        origin: solidcraft_doc::point_expr(Vec3::from(revolve.axis_origin)),
+                        dir: Dir(Vec3::from(revolve.axis_direction)),
+                    },
+                    angle: Expr::from(format!("{} deg", round(revolve.angle.to_degrees())).as_str()),
+                    operation: operation_of(revolve.operation),
+                    targets: Vec::new(),
+                    angle2: None,
+                    symmetric: false,
+                    convention: RevolveConvention::SketchNormal,
+                    join_profile_arcs: false,
+                    to: None,
+                };
+                let id = add(doc, kind, &feature.name)?;
+                named_body(doc, id, revolve.operation, body);
             }
             F3dFeatureDefinition::None => return Err(format!("{}: this import has no rebuild for {} yet", feature.name, feature.kind.as_str())),
         }
     }
     Ok(())
+}
+
+/// The sketch a feature sweeps and the profiles it sweeps of it, as this design states them: the
+/// sketch the history built before it, and [`profiles_of`]'s restatement of the file's selection. A
+/// sketch swept whole is swept over the regions it draws, less the folds of them.
+fn swept_of(
+    sketches: &HashMap<&str, SketchId>,
+    curve_ids: &HashMap<&str, HashMap<String, String>>,
+    sketch_regions: &HashMap<&str, Regions>,
+    timeline: &F3dTimeline,
+    feature: &str,
+    sketch: &str,
+    profile: &F3dProfileSel,
+) -> Result<(SketchId, ProfileSel), String> {
+    if let F3dProfileSel::Unresolved { reason } = profile {
+        return Err(format!("{feature}: {reason}"));
+    }
+    let id = *sketches.get(sketch).ok_or_else(|| format!("{feature} sweeps a sketch that is not before it"))?;
+    let source = timeline
+        .sketches
+        .iter()
+        .find(|candidate| candidate.id == sketch)
+        .ok_or_else(|| format!("{feature} sweeps a sketch the decode did not read"))?;
+    let ids = curve_ids.get(sketch).ok_or_else(|| format!("{feature} sweeps a sketch with no curves"))?;
+    let profiles = profiles_of(profile, source, ids).map_err(|reason| format!("{feature}: {reason}"))?;
+    if !matches!(profiles, ProfileSel::All) {
+        return Ok((id, profiles));
+    }
+    match sketch_regions.get(sketch).map(Regions::selection) {
+        Some(selection) => Ok((id, selection.map_err(|reason| format!("{feature}: {reason}"))?)),
+        None => Ok((id, profiles)),
+    }
+}
+
+/// Name the body a new-body feature makes after the body the file's own body map gives it.
+fn named_body(doc: &mut Document, id: u64, operation: F3dOperation, body: &str) {
+    if operation == F3dOperation::NewBody
+        && let Some(made) = doc.feature_mut(id)
+    {
+        made.body_names = vec![body.to_string()];
+    }
 }
 
 /// The regions a sketch draws, less the folds of them: the closed loops the sketch's own curves make,
