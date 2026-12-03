@@ -1004,15 +1004,16 @@ fn f3d_features_of(timeline: &super::timeline::F3dTimeline, reference: &[crate::
     }
 }
 
-/// The part whose whole history this import maps, rebuilt and measured against the body the file's
+/// The part whose history this import maps, rebuilt and measured against the body the file's
 /// own body map selects.
 ///
 /// The plan's checkpoint for it is 8 of 8 features native, 12.197,543 mm³ and 61 faces. **That is
-/// not what this rebuild reaches**: `Sketch 3` has no profile this import can sweep — its region
-/// finder reads 92 regions, every one of them a loop that names a curve more than once (a fold of
-/// two nearly parallel splines), and the annulus the file extrudes there needs the radial ends it
-/// does not draw — so the history is refused whole and the file opens as its body. What is asserted
-/// here is what it comes to either way, so that a rebuild that gets further shows here.
+/// not what this rebuild reaches**: `Sketch 3` closes (its region is the annulus the arcs and the
+/// two projected splines bound, 40,796850 mm², with the duplicate spline marked construction), so
+/// `Extrude 3` joins it exactly (13362,424 mm³, 46 faces), but `Extrude 4` cuts a multi-chain
+/// sketch (`Sketch 4`) whose profile selection this import has not restated: it takes the outer
+/// chain, cuts the body away, and the history is refused whole. What is asserted here is what it
+/// comes to either way, so that a rebuild that gets further shows here.
 #[test]
 #[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
 fn f3d_native_portachiavi() {
@@ -1055,24 +1056,30 @@ fn f3d_native_portachiavi() {
             for (name, body) in &bodies {
                 println!("  {name}: {:.3} mm³, {} faces, closed {}", body.volume, body.faces, body.closed);
             }
-            // The history stops at the join of the third extrude, and the two features before it are
-            // the ones the plan measured: a 50 mm square, 8 mm thick, cut by the second extrude.
+            // The history stops at the cut of the fourth extrude; the three before it are the ones
+            // the plan measured: a 50 mm square, 8 mm thick, cut by the second extrude, then the
+            // annulus of the third joined on.
             let extrude = |name: &str| refusal.features.iter().find(|feature| feature.name == name).and_then(|feature| feature.body.clone());
             let first = extrude("Extrude 1").expect("the first extrude built");
             let second = extrude("Extrude 2").expect("the second extrude built");
+            let third = extrude("Extrude 3").expect("the third extrude built");
             assert!(rel(first.volume, 20000.0) < 1e-9, "{first:?}");
             assert_eq!(first.faces, 6);
             assert!(rel(second.volume, 13036.050) < 1e-6, "{second:?}");
             assert_eq!(second.faces, 42);
             assert!(second.closed);
-            // The history is refused whole — one reason per feature it stopped at, naming the feature
-            // — and the design falls back to importing the file's body. Which reason it is is the
-            // rebuild's business, printed above rather than asserted: it moves as the rebuild learns.
+            assert!(rel(third.volume, 13362.424) < 1e-6, "{third:?}");
+            assert_eq!(third.faces, 46);
+            assert!(third.closed);
+            // The history is refused whole because its cut leaves no body at all — and the design
+            // falls back to importing the file's body. The reason moves as the rebuild learns, so it
+            // is printed above and asserted only for what it says today: the fourth extrude's cut
+            // takes the body away.
             assert!(!refusal.reasons.is_empty(), "the refusal says why: {}", refusal.report());
-            assert!(refusal.reasons.iter().any(|reason| reason.contains("Extrude 3")), "{:?}", refusal.reasons);
+            assert!(refusal.reasons.iter().any(|reason| reason.contains("0 bodies")), "{:?}", refusal.reasons);
             assert!(
-                refusal.features.iter().any(|feature| matches!(feature.status, crate::F3dRebuiltStatus::NotBuilt { .. })),
-                "{}",
+                refusal.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)),
+                "every feature built before the body map was checked: {}",
                 refusal.report()
             );
         }

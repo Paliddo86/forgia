@@ -292,9 +292,9 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                     .iter()
                     .find(|candidate| candidate.id == *sketch)
                     .ok_or_else(|| format!("{} names a sketch the decode did not read", feature.name))?;
-                let (built, ids, built_warnings) = sketch_of(source)?;
+                let (built, ids, built_warnings, repaired) = sketch_of(source)?;
                 warnings.extend(built_warnings);
-                let regions = regions_of(&built);
+                let regions = regions_of(&built, repaired);
                 warnings.extend(regions.notes.iter().map(|note| format!("{}: {note}", source.name)));
                 let id = add(doc, FeatureKind::Sketch { plane: plane_of(source.plane.as_ref())?, sketch: built }, &feature.name)?;
                 sketches.insert(source.id.as_str(), SketchId(id));
@@ -375,8 +375,13 @@ impl Regions {
 /// The regions `built` draws, with the folds among them counted: a region whose outer loop (or a
 /// hole's) names the same curve more than once is one the region finder folded, not one the file
 /// draws, so it is no profile an extrude can sweep.
-fn regions_of(built: &Sketch) -> Regions {
+fn regions_of(built: &Sketch, repaired: bool) -> Regions {
     let found = solidcraft_sketch::find_profiles(built);
+    if repaired {
+        let loops: Vec<Vec<String>> = found.iter().map(|profile| profile.outer_curves.clone()).collect();
+        let notes = vec![format!("{} region(s) read, the profile was closed by marking a duplicate curve construction", found.len())];
+        return Regions { loops, folds: 0, notes };
+    }
     let mut loops = Vec::new();
     let mut folds = 0;
     for profile in &found {
@@ -599,7 +604,7 @@ fn add(doc: &mut Document, kind: FeatureKind, name: &str) -> Result<u64, String>
 /// only them — closes each chain exactly, and leaves a curve no chain runs through standing on its
 /// own points instead of being dragged onto whichever chain point happens to lie within a
 /// welding distance: this file's arcs cross the profile a few hundredths of a millimetre from it.
-fn sketch_of(source: &F3dSketch) -> Result<(Sketch, HashMap<String, String>, Vec<String>), String> {
+fn sketch_of(source: &F3dSketch) -> Result<(Sketch, HashMap<String, String>, Vec<String>, bool), String> {
     let mut built = Sketch::new();
     let mut ids: HashMap<String, String> = HashMap::new();
     let mut warnings = Vec::new();
@@ -682,7 +687,7 @@ fn sketch_of(source: &F3dSketch) -> Result<(Sketch, HashMap<String, String>, Vec
         if let Some(stored) = built.curves.get_mut(index) {
             stored.construction = curve.construction;
         }
-        ids.insert(curve.id.clone(), name);
+        ids.insert(curve.id.clone(), name.clone());
     }
     if built.curves.is_empty() {
         return Err(format!("{}: nothing in it draws a profile", source.name));
@@ -690,8 +695,66 @@ fn sketch_of(source: &F3dSketch) -> Result<(Sketch, HashMap<String, String>, Vec
     if !chains_close(source, &sets) {
         return Err(format!("{}: the file's profile chain does not close in this rebuild", source.name));
     }
+    // A sketch with one profile chain that only ever folds back over itself is a sketch whose
+    // region the finder cannot close: the file holds one curve twice, one copy a hair off the
+    // other, so the graph crosses itself instead of running round. The two copies can only be told
+    // apart by their complexity, and the simpler one is the curve the file draws: mark the copy
+    // construction, and adopt that only when it makes a region the finder can keep.
+    let mut repaired = false;
+    if source.profiles.len() == 1 {
+        let only_folds = |profiles: &[solidcraft_sketch::Profile]| {
+            !profiles.is_empty()
+                && profiles
+                    .iter()
+                    .all(|profile| repeats_a_curve(&profile.outer_curves) || profile.hole_curves.iter().any(|hole| repeats_a_curve(hole)))
+        };
+        let found = solidcraft_sketch::find_profiles(&built);
+        if only_folds(&found) {
+            let mut candidate = built.clone();
+            let mut repairs: Vec<(usize, usize)> = Vec::new();
+            for i in 0..candidate.curves.len() {
+                if candidate.curves[i].construction {
+                    continue;
+                }
+                let Some((a, b)) = candidate.curves[i].kind.ends() else { continue };
+                for j in (i + 1)..candidate.curves.len() {
+                    if candidate.curves[j].construction {
+                        continue;
+                    }
+                    let Some((c, d)) = candidate.curves[j].kind.ends() else { continue };
+                    if !((a == c && b == d) || (a == d && b == c)) {
+                        continue;
+                    }
+                    let copy = if candidate.segs(i).len() >= candidate.segs(j).len() { i } else { j };
+                    candidate.curves[copy].construction = true;
+                    repairs.push((copy, if copy == i { j } else { i }));
+                    if copy == i {
+                        break;
+                    }
+                }
+            }
+            if !repairs.is_empty() {
+                let after = solidcraft_sketch::find_profiles(&candidate);
+                if after.len() == 1 {
+                    let distinct: std::collections::BTreeSet<&str> = after[0].outer_curves.iter().map(String::as_str).collect();
+                    if distinct.len() >= 3 {
+                        for (copy, kept) in &repairs {
+                            warnings.push(format!(
+                                "{}: curve {} holds the same ends as curve {}; it is construction in the rebuild so the profile closes",
+                                source.name,
+                                source.curves.get(*copy).map_or("?", |curve| curve.id.as_str()),
+                                source.curves.get(*kept).map_or("?", |curve| curve.id.as_str())
+                            ));
+                        }
+                        built = candidate;
+                        repaired = true;
+                    }
+                }
+            }
+        }
+    }
     warnings.push(format!("{}: {} curve(s) came over, {} constraint(s) were not", source.name, built.curves.len(), source.constraints));
-    Ok((built, ids, warnings))
+    Ok((built, ids, warnings, repaired))
 }
 
 fn round(value: f64) -> f64 {
