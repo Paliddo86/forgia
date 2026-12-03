@@ -892,7 +892,7 @@ fn f3d_step_bodies(bytes: &[u8], path: &str) -> Vec<crate::F3dMetric> {
 fn square_history() -> (super::timeline::F3dTimeline, crate::F3dMetric) {
     use super::timeline::{
         F3dCurve, F3dCurveGeometry, F3dCurveKind, F3dExtrude, F3dFeature, F3dFeatureDefinition, F3dFeatureKind, F3dFeatureStatus, F3dLoop,
-        F3dLoopCurve, F3dOperation, F3dPlane, F3dProfileSel, F3dSketch, F3dTimeline,
+        F3dLoopCurve, F3dOperation, F3dPlane, F3dProfileSel, F3dSketch, F3dTermination, F3dTimeline,
     };
     let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
     let curves = (0..4)
@@ -932,7 +932,7 @@ fn square_history() -> (super::timeline::F3dTimeline, crate::F3dMetric) {
             F3dFeatureDefinition::Extrude(F3dExtrude {
                 sketch: id,
                 profile: F3dProfileSel::All,
-                distance: 10.0,
+                termination: F3dTermination::Blind { distance: 10.0 },
                 reversed: false,
                 operation: F3dOperation::NewBody,
             }),
@@ -1247,8 +1247,9 @@ fn f3d_native_a_revolve_turns_its_profile_a_full_turn() {
 /// millimetres deep, turned a full turn — the ring of 339,292.007 mm³ in four faces, closed.
 ///
 /// `revolve.f3d` is that ring and nothing else, so its history is rebuilt whole. `revolve-cut.f3d`
-/// turns the same ring and then cuts it with an extrude that ends at a face of it — a termination
-/// this import does not restate — so the revolution builds and the cut is refused by name.
+/// turns the same ring and then cuts it with an extrude that ends at a face of the turn: the cut
+/// reaches the ring face the file names in the revolution's input state, so the whole history
+/// rebuilds into the file's body of 335,405.360 mm³ in five faces.
 #[test]
 #[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
 fn f3d_native_revolve() {
@@ -1291,13 +1292,16 @@ fn f3d_native_revolve() {
     assert_eq!(features.iter().map(|feature| feature.kind.as_str()).take(2).collect::<Vec<_>>(), ["sketch", "revolve"]);
 
     if timeline.features.iter().any(|feature| matches!(feature.kind, F3dFeatureKind::Extrude)) {
-        let refusal = crate::f3d_native_design(&timeline, std::slice::from_ref(reference)).expect_err("the cut after the turn is not rebuilt");
-        print!("{}", refusal.report());
-        assert!(
-            refusal.reasons.iter().any(|reason| reason.contains("Estrusione 1: its side does not end at a blind distance")),
-            "{:?}",
-            refusal.reasons
-        );
+        // The cut reaches the ring face the file names in the revolution's input state, so the
+        // history rebuilds whole into the file's body, one face more than the ring alone.
+        let native = crate::f3d_native_design(&timeline, std::slice::from_ref(reference)).expect("the cut ends at a face of the turn");
+        assert!(rel(native.body.volume, 335405.360) < 1e-6, "{:?}", native.body);
+        assert_eq!(native.body.faces, 5);
+        assert!(native.body.closed);
+        assert_eq!(native.features.len(), 4);
+        let cut = native.features.last().expect("the cut is the last feature");
+        assert_eq!(cut.kind, "extrude");
+        assert!(cut.body.is_some(), "{:?}", cut.status);
         return;
     }
     let native = crate::f3d_native_design(&timeline, std::slice::from_ref(reference)).expect("a ring turned about the file's axis");

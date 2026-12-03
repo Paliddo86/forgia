@@ -19,11 +19,12 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::{
-    AngularTermination, BooleanOp, DesignParameter, ExtrudeDirection, ExtrudeExtent, Feature, FeatureOperation, LinearTermination, NativeFeatureKind,
-    ParameterValue, PlanarProfileRef, ProfileRef, RevolveConstruction, RevolveExtent, SketchProfileBoundaryUse, SketchProfileRegion,
+    AngularTermination, BooleanOp, DesignParameter, ExtrudeDirection, ExtrudeExtent, FaceSelection, Feature, FeatureInputTopology, FeatureOperation,
+    LinearTermination, NativeFeatureKind, ParameterValue, PlanarProfileRef, ProfileRef, RevolveConstruction, RevolveExtent, SketchProfileBoundaryUse,
+    SketchProfileRegion,
 };
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::sketches::{OrderedMajorRadius, ReferenceLineDirection, SketchGeometryDefinition, SketchId, SketchPlacement};
 use cadmpeg_ir::units::FinitePoint2;
 
@@ -250,11 +251,21 @@ pub struct F3dExtrude {
     pub sketch: String,
     /// Which of that sketch's profiles it sweeps.
     pub profile: F3dProfileSel,
-    /// Distance travelled on the one side it has, in millimetres, positive.
-    pub distance: f64,
+    /// Where the one side it has ends.
+    pub termination: F3dTermination,
     /// Whether it sweeps against the profile's normal.
     pub reversed: bool,
     pub operation: F3dOperation,
+}
+
+/// Where an extrude's one side ends.
+#[derive(Debug, Clone, PartialEq)]
+pub enum F3dTermination {
+    /// A stated distance along the side's own direction, in millimetres, positive.
+    Blind { distance: f64 },
+    /// At a face of an earlier feature, located by a point on one of its sampled edges: that point
+    /// in millimetres in model space, and the displacement past the face, where the file states one.
+    ToFace { point: [f64; 3], offset: Option<f64> },
 }
 
 /// A revolve, as the file states it.
@@ -624,18 +635,25 @@ fn uv(p: &cadmpeg_ir::math::Point2) -> [f64; 2] {
     [p.u, p.v]
 }
 
+/// The input-topology states a decoded file holds, by the identity an extrude's historical face
+/// selection names its own state with.
+type InputStates<'a> = HashMap<&'a str, &'a FeatureInputTopology>;
+
 /// The file's features in construction order, each classified.
 fn features_of(model: &Model, sketches: &[F3dSketch]) -> Vec<F3dFeature> {
     // The names first: a feature's inputs are other features, and the report names them the way
     // the timeline does.
     let names: HashMap<&str, String> = model.features.iter().map(|feature| (feature.id.as_str(), name_of(feature))).collect();
+    // An extrude that ends at a face names that face in the input state of an earlier feature, so
+    // the states are looked up by identity.
+    let states: InputStates = model.feature_input_topologies.iter().map(|state| (state.id.as_str(), state)).collect();
     let mut features: Vec<F3dFeature> = model
         .features
         .iter()
         .map(|feature| {
             let operation = feature.evaluation.definition().operation();
             let (kind, status) = classify(feature, operation);
-            let definition = definition_of(operation, sketches);
+            let definition = definition_of(operation, sketches, &states);
             F3dFeature {
                 name: name_of(feature),
                 ordinal: feature.ordinal,
@@ -654,13 +672,13 @@ fn features_of(model: &Model, sketches: &[F3dSketch]) -> Vec<F3dFeature> {
 }
 
 /// What a feature builds, where this import has a neutral definition for its family.
-fn definition_of(operation: &FeatureOperation, sketches: &[F3dSketch]) -> F3dFeatureDefinition {
+fn definition_of(operation: &FeatureOperation, sketches: &[F3dSketch], states: &InputStates) -> F3dFeatureDefinition {
     match operation {
         FeatureOperation::Sketch { sketch } => match sketch.id() {
             Some(id) => F3dFeatureDefinition::Sketch { sketch: id.as_str().to_string() },
             None => F3dFeatureDefinition::None,
         },
-        FeatureOperation::Extrude { profile, direction, extent, op, .. } => match extrude_of(profile, direction, extent, op, sketches) {
+        FeatureOperation::Extrude { profile, direction, extent, op, .. } => match extrude_of(profile, direction, extent, op, sketches, states) {
             Some(extrude) => F3dFeatureDefinition::Extrude(extrude),
             None => F3dFeatureDefinition::None,
         },
@@ -669,15 +687,17 @@ fn definition_of(operation: &FeatureOperation, sketches: &[F3dSketch]) -> F3dFea
     }
 }
 
-/// An extrude's profile, distance, direction and operation, where they state one this rebuild can
-/// make: a profile by the sketch's own profile positions, one blind side, and a known operation.
-/// Anything else is `None`, and the rebuild then leaves the whole history to the import.
+/// An extrude's profile, where its side ends, its direction and its operation, where they state one
+/// this rebuild can make: a profile by the sketch's own profile positions, one side that ends on a
+/// blind distance or at a face of an earlier feature, and a known operation. Anything else is
+/// `None`, and the rebuild then leaves the whole history to the import.
 fn extrude_of(
     profile: &ProfileRef,
     direction: &ExtrudeDirection,
     extent: &ExtrudeExtent,
     op: &BooleanOp,
     sketches: &[F3dSketch],
+    states: &InputStates,
 ) -> Option<F3dExtrude> {
     let (sketch, profile) = match profile_selection(profile, sketches) {
         Ok(selection) => selection,
@@ -691,14 +711,41 @@ fn extrude_of(
     let ExtrudeExtent::OneSided { side } = extent else {
         return Some(unresolved_extrude("it travels on two sides, or symmetrically".to_string(), sketch));
     };
-    let LinearTermination::Blind { length } = &side.termination else {
-        return Some(unresolved_extrude("its side does not end at a blind distance".to_string(), sketch));
+    let termination = match &side.termination {
+        LinearTermination::Blind { length } => F3dTermination::Blind { distance: length.get() },
+        LinearTermination::ToFace { face, offset } => match to_face_of(face, states) {
+            Ok(point) => F3dTermination::ToFace { point, offset: offset.map(Length::get) },
+            Err(reason) => return Some(unresolved_extrude(reason, sketch)),
+        },
+        _ => return Some(unresolved_extrude("its side does not end at a blind distance".to_string(), sketch)),
     };
     let operation = match operation_form(op) {
         Some(operation) => operation,
         None => return Some(unresolved_extrude("its operation is unresolved".to_string(), sketch)),
     };
-    Some(F3dExtrude { sketch, profile, distance: length.get(), reversed, operation })
+    Some(F3dExtrude { sketch, profile, termination, reversed, operation })
+}
+
+/// The point that locates the face an extrude ends at, or why this import cannot state it.
+///
+/// The neutral model carries no face geometry: a face is an identity in one earlier feature's input
+/// state, and that state samples its edges, each with the faces that use it. The point is the
+/// interior of the first such edge in the state's own order, which is a point on the face.
+fn to_face_of(face: &FaceSelection, states: &InputStates) -> Result<[f64; 3], String> {
+    let FaceSelection::Historical { state, faces, .. } = face else {
+        return Err(format!("its To face is stated as {}", face_form(face)));
+    };
+    let [target] = faces.as_slice() else {
+        return Err(format!("its To face is a selection of {} historical faces", faces.len()));
+    };
+    let state = states.get(state.as_str()).ok_or_else(|| "its To face names a state this file does not hold".to_string())?;
+    let geometry = state
+        .edge_geometry
+        .iter()
+        .find(|geometry| geometry.faces.iter().any(|used| used == target))
+        .ok_or_else(|| "its To face has no sampled edge to locate it".to_string())?;
+    let interior = geometry.interior.get();
+    Ok([interior.x, interior.y, interior.z])
 }
 
 /// A revolve's profile, angle, axis and operation, where they state one this rebuild can make: a
@@ -878,7 +925,13 @@ fn add_side(sides: &mut Vec<F3dSidedCurve>, curve: &str, side: F3dCurveSide) {
 /// An extrude whose profile or extent this import cannot restate: the sketch it names is kept, the
 /// profile is [`F3dProfileSel::Unresolved`], and the reason says what was not mapped.
 fn unresolved_extrude(reason: String, sketch: String) -> F3dExtrude {
-    F3dExtrude { sketch, profile: F3dProfileSel::Unresolved { reason }, distance: 0.0, reversed: false, operation: F3dOperation::NewBody }
+    F3dExtrude {
+        sketch,
+        profile: F3dProfileSel::Unresolved { reason },
+        termination: F3dTermination::Blind { distance: 0.0 },
+        reversed: false,
+        operation: F3dOperation::NewBody,
+    }
 }
 
 /// A revolve whose profile, extent or operation this import cannot restate: the sketch it names is
@@ -905,6 +958,13 @@ fn profile_form(profile: &ProfileRef) -> String {
 /// The wire name of a direction, for a reason line.
 fn direction_form(direction: &ExtrudeDirection) -> String {
     let form = serde_json::to_value(direction).ok();
+    let kind = form.as_ref().and_then(|value| value.get("kind")).and_then(|kind| kind.as_str()).unwrap_or("unread");
+    kind.replace('_', " ")
+}
+
+/// The wire name of a face selection, for a reason line.
+fn face_form(face: &FaceSelection) -> String {
+    let form = serde_json::to_value(face).ok();
     let kind = form.as_ref().and_then(|value| value.get("kind")).and_then(|kind| kind.as_str()).unwrap_or("unread");
     kind.replace('_', " ")
 }

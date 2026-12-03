@@ -5,8 +5,9 @@
 //! [`super::timeline`] reads the file's parameters, solved sketches and features; this module turns
 //! them into a [`Document`] with one feature per timeline item, in the file's construction order —
 //! a [`FeatureKind::Sketch`] per sketch, a [`FeatureKind::Extrude`] per extrude with the file's
-//! operation (new body, join, cut, intersect) and its blind distance, and a [`FeatureKind::Revolve`]
-//! per revolve, turning its profile a full turn about the axis the file places.
+//! operation (new body, join, cut, intersect) and the side it states — a blind distance, or a face
+//! of an earlier feature it ends at — and a [`FeatureKind::Revolve`] per revolve, turning its
+//! profile a full turn about the axis the file places.
 //!
 //! The rebuild is **all or nothing** ([`f3d_native_design`]): a feature this import cannot make, or
 //! a rebuilt body that does not measure up to the file's own, refuses the whole history with the
@@ -30,7 +31,7 @@ use solidcraft_kernel::measure;
 
 use super::timeline::{
     F3dCurveGeometry, F3dCurveSide, F3dExtrude, F3dFeatureDefinition, F3dLoop, F3dOperation, F3dPlane, F3dProfileSel, F3dSidedCurve, F3dSketch,
-    F3dTimeline,
+    F3dTermination, F3dTimeline,
 };
 
 /// A volume may differ from the file's by this share and still be the same part.
@@ -468,23 +469,39 @@ fn distances_of(timeline: &F3dTimeline) -> HashMap<&str, (&str, f64)> {
     distances
 }
 
-/// The extent of an extrude: one blind side, along the profile's normal or against it.
+/// The extent of an extrude: one side, along the profile's normal or against it, ending either at a
+/// stated distance or at a face of an earlier feature.
 ///
-/// The file states an extrude's side twice: the direction of the feature, and the sign of the
+/// The file states a blind extrude's side twice: the direction of the feature, and the sign of the
 /// parameter it stores its distance in (`d5` is `-17.00 mm` where the feature says reversed). Its
 /// number is what the design carries, so it drives the distance as it stands, sign included; the
 /// direction says the side only where that number has no sign to say it with.
+///
+/// A side that ends at a face carries the point the decode located on that face, and the To face
+/// decides the reach, so the distance is inert there (`Extent::to`): the file's own parameter still
+/// travels with the feature, and the side runs toward the face in the feature's own direction.
 fn extent_of(extrude: &F3dExtrude, distance: Option<(&str, f64)>) -> Extent {
     // A distance the file names as a parameter travels with it; one it states outright is a number.
-    let signed = distance.map_or(extrude.distance, |(_, value)| value);
-    let distance = match distance {
-        Some((name, _)) => Expr::from(name),
-        None => Expr::from(format!("{} mm", round(extrude.distance)).as_str()),
+    let named = distance.map(|(name, _)| Expr::from(name));
+    let (distance, direction, to, to_offset) = match &extrude.termination {
+        F3dTermination::Blind { distance: blind } => {
+            let signed = distance.map_or(*blind, |(_, value)| value);
+            let distance = named.unwrap_or_else(|| Expr::from(format!("{} mm", round(*blind)).as_str()));
+            let direction = if extrude.reversed && signed > 0.0 { Direction::Negative } else { Direction::Positive };
+            (distance, direction, None, None)
+        }
+        F3dTermination::ToFace { point, offset } => {
+            let distance = named.unwrap_or_else(|| Expr::from("0 mm"));
+            let direction = if extrude.reversed { Direction::Negative } else { Direction::Positive };
+            let to = Some(solidcraft_doc::FacePick(Vec3::new(point[0], point[1], point[2])));
+            let to_offset = offset.map(|offset| Expr::from(format!("{} mm", round(offset)).as_str()));
+            (distance, direction, to, to_offset)
+        }
     };
     Extent {
         distance,
         convention: ExtrudeConvention::LegacyPerSide,
-        direction: if extrude.reversed && signed > 0.0 { Direction::Negative } else { Direction::Positive },
+        direction,
         distance2: None,
         start_offset: None,
         symmetric_offset: false,
@@ -495,8 +512,8 @@ fn extent_of(extrude: &F3dExtrude, distance: Option<(&str, f64)>) -> Extent {
         taper: None,
         taper2: None,
         corner: None,
-        to: None,
-        to_offset: None,
+        to,
+        to_offset,
         from: None,
         through_all2: false,
         to2: None,
