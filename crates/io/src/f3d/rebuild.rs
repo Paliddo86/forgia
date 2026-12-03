@@ -302,6 +302,9 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                 sketch_regions.insert(source.id.as_str(), regions);
             }
             F3dFeatureDefinition::Extrude(extrude) => {
+                if let F3dProfileSel::Unresolved { reason } = &extrude.profile {
+                    return Err(format!("{}: {reason}", feature.name));
+                }
                 let sketch =
                     *sketches.get(extrude.sketch.as_str()).ok_or_else(|| format!("{} sweeps a sketch that is not before it", feature.name))?;
                 let source = timeline

@@ -20,11 +20,11 @@ use std::collections::HashMap;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::{
     BooleanOp, DesignParameter, ExtrudeDirection, ExtrudeExtent, Feature, FeatureOperation, LinearTermination, NativeFeatureKind, ParameterValue,
-    PlanarProfileRef, ProfileRef,
+    PlanarProfileRef, ProfileRef, SketchProfileRegion,
 };
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::sketches::{OrderedMajorRadius, ReferenceLineDirection, SketchGeometryDefinition, SketchPlacement};
+use cadmpeg_ir::sketches::{OrderedMajorRadius, ReferenceLineDirection, SketchGeometryDefinition, SketchId, SketchPlacement};
 use cadmpeg_ir::units::FinitePoint2;
 
 /// The solved sketch geometry the neutral model admits: finite coordinates, positive radii, and
@@ -593,44 +593,71 @@ fn definition_of(operation: &FeatureOperation) -> F3dFeatureDefinition {
 /// make: a profile by the sketch's own profile positions, one blind side, and a known operation.
 /// Anything else is `None`, and the rebuild then leaves the whole history to the import.
 fn extrude_of(profile: &ProfileRef, direction: &ExtrudeDirection, extent: &ExtrudeExtent, op: &BooleanOp) -> Option<F3dExtrude> {
-    let (sketch, profile) = match profile {
-        ProfileRef::Planar(PlanarProfileRef::Sketch(sketch)) => (sketch.as_str().to_string(), F3dProfileSel::All),
-        ProfileRef::Planar(PlanarProfileRef::SketchProfiles { sketch, profiles }) => {
-            (sketch.as_str().to_string(), F3dProfileSel::Indices(profiles.as_slice().to_vec()))
-        }
-        other => return Some(unresolved_extrude(format!("its profile is {}", profile_form(other)))),
+    let (sketch, profile) = match profile_selection(profile) {
+        Ok(selection) => selection,
+        Err((reason, sketch)) => return Some(unresolved_extrude(reason, sketch)),
     };
     let reversed = match direction {
         ExtrudeDirection::ProfileNormal {} => false,
         ExtrudeDirection::ReversedProfileNormal {} => true,
-        other => return Some(unresolved_extrude(format!("its direction is {}", direction_form(other)))),
+        other => return Some(unresolved_extrude(format!("its direction is {}", direction_form(other)), sketch)),
     };
     let ExtrudeExtent::OneSided { side } = extent else {
-        return Some(unresolved_extrude("it travels on two sides, or symmetrically".to_string()));
+        return Some(unresolved_extrude("it travels on two sides, or symmetrically".to_string(), sketch));
     };
     let LinearTermination::Blind { length } = &side.termination else {
-        return Some(unresolved_extrude("its side does not end at a blind distance".to_string()));
+        return Some(unresolved_extrude("its side does not end at a blind distance".to_string(), sketch));
     };
     let operation = match op {
         BooleanOp::NewBody => F3dOperation::NewBody,
         BooleanOp::Join => F3dOperation::Join,
         BooleanOp::Cut => F3dOperation::Cut,
         BooleanOp::Intersect => F3dOperation::Intersect,
-        BooleanOp::Unresolved => return Some(unresolved_extrude("its operation is unresolved".to_string())),
+        BooleanOp::Unresolved => return Some(unresolved_extrude("its operation is unresolved".to_string(), sketch)),
     };
     Some(F3dExtrude { sketch, profile, distance: length.get(), reversed, operation })
 }
 
+/// The sketch an extrude's profile names, for every planar form that carries one.
+fn profile_sketch(profile: &ProfileRef) -> Option<&SketchId> {
+    match profile {
+        ProfileRef::Planar(PlanarProfileRef::Sketch(sketch))
+        | ProfileRef::Planar(PlanarProfileRef::SketchProfiles { sketch, .. })
+        | ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch, .. })
+        | ProfileRef::Planar(PlanarProfileRef::SketchEntities { sketch, .. })
+        | ProfileRef::Planar(PlanarProfileRef::SketchSelection { sketch, .. }) => Some(sketch),
+        _ => None,
+    }
+}
+
+/// The sketch and profile an extrude sweeps, or why this import cannot restate the profile. The
+/// sketch id is kept even when the profile is not: the refusal then names the profile, not a sketch
+/// it never looked up.
+fn profile_selection(profile: &ProfileRef) -> Result<(String, F3dProfileSel), (String, String)> {
+    let sketch = profile_sketch(profile).map(|sketch| sketch.as_str().to_string()).unwrap_or_default();
+    match profile {
+        ProfileRef::Planar(PlanarProfileRef::Sketch(_)) => Ok((sketch, F3dProfileSel::All)),
+        ProfileRef::Planar(PlanarProfileRef::SketchProfiles { profiles, .. }) => Ok((sketch, F3dProfileSel::Indices(profiles.as_slice().to_vec()))),
+        ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) => {
+            let mut indices = Vec::new();
+            for region in regions.as_slice() {
+                match region {
+                    SketchProfileRegion::Loops { loops } => indices.push(loops.outer()),
+                    SketchProfileRegion::Trimmed { .. } => {
+                        return Err(("its profile is a trimmed sketch region".to_string(), sketch));
+                    }
+                }
+            }
+            Ok((sketch, F3dProfileSel::Indices(indices)))
+        }
+        other => Err((format!("its profile is {}", profile_form(other)), sketch)),
+    }
+}
+
 /// An extrude whose profile or extent this import cannot restate: the sketch it names is kept, the
 /// profile is [`F3dProfileSel::Unresolved`], and the reason says what was not mapped.
-fn unresolved_extrude(reason: String) -> F3dExtrude {
-    F3dExtrude {
-        sketch: String::new(),
-        profile: F3dProfileSel::Unresolved { reason },
-        distance: 0.0,
-        reversed: false,
-        operation: F3dOperation::NewBody,
-    }
+fn unresolved_extrude(reason: String, sketch: String) -> F3dExtrude {
+    F3dExtrude { sketch, profile: F3dProfileSel::Unresolved { reason }, distance: 0.0, reversed: false, operation: F3dOperation::NewBody }
 }
 
 /// The wire name of a profile reference, for a reason line.
@@ -749,5 +776,25 @@ fn family_of(operation: &FeatureOperation) -> String {
             .ok()
             .and_then(|value| value.get("definition").and_then(|tag| tag.as_str()).map(str::to_string))
             .unwrap_or_else(|| "unknown".to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::features::SketchProfileRegions;
+
+    /// A region-built profile keeps the sketch it names and becomes the loop positions the rebuild
+    /// already sweeps by: the sketch is not thrown away when the profile is a region selection.
+    #[test]
+    fn a_region_profile_keeps_its_sketch_and_loop_indices() {
+        let sketch = SketchId::mint("synthetic:test:sketch#regions").expect("a valid sketch id");
+        let region = SketchProfileRegion::loops(0, Vec::new()).expect("an outer loop");
+        let regions = SketchProfileRegions::try_from(vec![region]).expect("one region");
+        let profile = ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch: sketch.clone(), regions });
+        let (id, selection) = profile_selection(&profile).expect("a whole-loop region is restated");
+        assert_eq!(id, sketch.as_str());
+        assert_eq!(selection, F3dProfileSel::Indices(vec![0]));
+        assert_eq!(profile_sketch(&profile), Some(&sketch));
     }
 }
