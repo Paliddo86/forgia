@@ -18,10 +18,11 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::document::Model;
+use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
 use cadmpeg_ir::features::{
-    AngularTermination, BooleanOp, DesignParameter, ExtrudeDirection, ExtrudeExtent, FaceSelection, Feature, FeatureInputTopology, FeatureOperation,
-    LinearTermination, NativeFeatureKind, ParameterValue, PlanarProfileRef, ProfileRef, RevolveConstruction, RevolveExtent, SketchProfileBoundaryUse,
-    SketchProfileRegion,
+    AngularTermination, BooleanOp, DesignParameter, EdgeSelection, ExtrudeDirection, ExtrudeExtent, FaceSelection, Feature, FeatureInputTopology,
+    FeatureOperation, LinearTermination, NativeFeatureKind, NonEmptyMembers, ParameterValue, PlanarProfileRef, ProfileRef, RevolveConstruction,
+    RevolveExtent, SketchProfileBoundaryUse, SketchProfileRegion,
 };
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength, PositiveReal};
@@ -240,6 +241,7 @@ pub enum F3dFeatureDefinition {
     },
     Extrude(F3dExtrude),
     Revolve(F3dRevolve),
+    Fillet(F3dFillet),
     /// A family this import has no neutral definition for, or a feature with nothing to build.
     None,
 }
@@ -285,6 +287,35 @@ pub struct F3dRevolve {
     /// The axis direction, unit length, in model space.
     pub axis_direction: [f64; 3],
     pub operation: F3dOperation,
+}
+
+/// A fillet, as the file states it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct F3dFillet {
+    /// The edges to round.
+    pub edges: F3dEdgeSel,
+    /// One radius per edge, in the same order, in millimetres; the first is the fillet's radius.
+    pub radii: Vec<f64>,
+    pub style: F3dFilletStyle,
+}
+
+/// Where a fillet's edges are, as the file states them.
+#[derive(Debug, Clone, PartialEq)]
+pub enum F3dEdgeSel {
+    /// One point per edge, in millimetres in model space: the interior of the edge in the input
+    /// state of the feature that made it, which is where the rebuild finds that edge again.
+    Points(Vec<[f64; 3]>),
+    /// A selection this import cannot restate as points: why.
+    Unresolved { reason: String },
+}
+
+/// The law a fillet's radius follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum F3dFilletStyle {
+    /// A constant radius along each edge.
+    Constant,
+    /// A constant chord: the radius is the width across the blend.
+    Chord,
 }
 
 /// Which profiles of a sketch a feature sweeps.
@@ -686,8 +717,77 @@ fn definition_of(operation: &FeatureOperation, sketches: &[F3dSketch], states: &
             None => F3dFeatureDefinition::None,
         },
         FeatureOperation::Revolve { construction, op } => revolved_of(construction, op, sketches),
+        FeatureOperation::Fillet { groups } => filleted_of(groups, states),
         _ => F3dFeatureDefinition::None,
     }
+}
+
+/// A fillet's edges, radii and law, where the file states them as this rebuild can make: one group
+/// of edges located by a point each in an input state, and one constant radius or chord for all of
+/// them.
+///
+/// The group's tangency weight is what makes the file's round wider than a circular arc of its
+/// stated size: no weight, or one, is the plain round this rebuild makes. Any other weight is a law
+/// this import has no neutral form for, and the reason names it.
+fn filleted_of(groups: &NonEmptyMembers<FilletGroup>, states: &InputStates) -> F3dFeatureDefinition {
+    let [group] = groups.as_slice() else {
+        return F3dFeatureDefinition::Fillet(unresolved_fillet(format!("it rounds its edges in {} groups", groups.as_slice().len())));
+    };
+    if let Some(weight) = group.tangency_weight
+        && weight.get() != 1.0
+    {
+        return F3dFeatureDefinition::Fillet(unresolved_fillet(format!("its tangency weight {} is not one this rebuild states", weight.get())));
+    }
+    let (style, radius) = match &group.radius {
+        RadiusSpec::Constant { radius } => (F3dFilletStyle::Constant, radius.get()),
+        RadiusSpec::Chordal { chord_length } => (F3dFilletStyle::Chord, chord_length.get()),
+        other => return F3dFeatureDefinition::Fillet(unresolved_fillet(format!("its radius is {}", radius_form(other)))),
+    };
+    let points = match fillet_points_of(&group.edges, states) {
+        Ok(points) => points,
+        Err(reason) => return F3dFeatureDefinition::Fillet(unresolved_fillet(reason)),
+    };
+    let radii = vec![radius; points.len()];
+    F3dFeatureDefinition::Fillet(F3dFillet { edges: F3dEdgeSel::Points(points), radii, style })
+}
+
+/// The point that locates each of a fillet's edges, in the state the selection names, or why this
+/// import cannot state them.
+///
+/// As for an extrude's face, the neutral model carries no edge geometry: an edge is an identity in
+/// one earlier feature's input state, and that state samples each edge's interior in model space.
+fn fillet_points_of(edges: &EdgeSelection, states: &InputStates) -> Result<Vec<[f64; 3]>, String> {
+    let (state, edges) = match edges {
+        EdgeSelection::Historical { state, edges, .. } => (state, edges.as_slice()),
+        // A partial selection rounds the edges it resolved only, unless the ones it did not resolve
+        // are left out of the round, which would round other edges than the file does.
+        EdgeSelection::HistoricalPartial { state, edges, unresolved, .. } => {
+            if !unresolved.as_slice().is_empty() {
+                return Err(format!("{} of its edges are stated as native references, not historical ones", unresolved.as_slice().len()));
+            }
+            (state, edges.as_slice())
+        }
+        other => return Err(format!("its edges are stated as {}", edge_form(other))),
+    };
+    let state = states.get(state.as_str()).ok_or_else(|| "its edges name a state this file does not hold".to_string())?;
+    edges
+        .iter()
+        .map(|edge| {
+            let geometry = state
+                .edge_geometry
+                .iter()
+                .find(|geometry| &geometry.edge == edge)
+                .ok_or_else(|| format!("its edge {} has no sampled point", edge.as_str()))?;
+            let interior = geometry.interior.get();
+            Ok([interior.x, interior.y, interior.z])
+        })
+        .collect()
+}
+
+/// A fillet whose edges, radius or law this import cannot restate: the edges are
+/// [`F3dEdgeSel::Unresolved`], and the reason says what was not mapped.
+fn unresolved_fillet(reason: String) -> F3dFillet {
+    F3dFillet { edges: F3dEdgeSel::Unresolved { reason }, radii: Vec::new(), style: F3dFilletStyle::Constant }
 }
 
 /// An extrude's profile, where its side ends, its direction and its operation, where they state one
@@ -985,6 +1085,20 @@ fn direction_form(direction: &ExtrudeDirection) -> String {
 /// The wire name of a face selection, for a reason line.
 fn face_form(face: &FaceSelection) -> String {
     let form = serde_json::to_value(face).ok();
+    let kind = form.as_ref().and_then(|value| value.get("kind")).and_then(|kind| kind.as_str()).unwrap_or("unread");
+    kind.replace('_', " ")
+}
+
+/// The wire name of an edge selection, for a reason line.
+fn edge_form(edges: &EdgeSelection) -> String {
+    let form = serde_json::to_value(edges).ok();
+    let kind = form.as_ref().and_then(|value| value.get("kind")).and_then(|kind| kind.as_str()).unwrap_or("unread");
+    kind.replace('_', " ")
+}
+
+/// The wire name of a radius law, for a reason line.
+fn radius_form(radius: &RadiusSpec) -> String {
+    let form = serde_json::to_value(radius).ok();
     let kind = form.as_ref().and_then(|value| value.get("kind")).and_then(|kind| kind.as_str()).unwrap_or("unread");
     kind.replace('_', " ")
 }

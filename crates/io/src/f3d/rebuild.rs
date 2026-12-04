@@ -22,16 +22,16 @@ use std::collections::{HashMap, HashSet};
 
 use solidcraft_doc::sketch::{CurveKind, Sketch};
 use solidcraft_doc::{
-    AxisRef, CurveSide, Dir, Direction, Document, Expr, Extent, ExtrudeConvention, FeatureKind, Operation, PlaneRef, ProfileSel, RevolveConvention,
-    SidedCurve, SketchId,
+    AxisRef, CurveSide, Dir, Direction, Document, Expr, Extent, ExtrudeConvention, FeatureKind, FilletCorner, FilletFit, FilletStyle, FilletTurn,
+    Operation, PlaneRef, Position, ProfileSel, RevolveConvention, SidedCurve, SketchId,
 };
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::api::record::{Plane, Vec2, Vec3};
 use solidcraft_kernel::measure;
 
 use super::timeline::{
-    F3dCurveGeometry, F3dCurveSide, F3dExtrude, F3dFeatureDefinition, F3dLoop, F3dOperation, F3dPlane, F3dProfileSel, F3dSidedCurve, F3dSketch,
-    F3dTermination, F3dTimeline,
+    F3dCurveGeometry, F3dCurveSide, F3dEdgeSel, F3dExtrude, F3dFeatureDefinition, F3dFilletStyle, F3dLoop, F3dOperation, F3dPlane, F3dProfileSel,
+    F3dSidedCurve, F3dSketch, F3dTermination, F3dTimeline,
 };
 
 /// A volume may differ from the file's by this share and still be the same part.
@@ -378,6 +378,37 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                 if revolve.operation == F3dOperation::NewBody {
                     made_bodies += 1;
                 }
+            }
+            F3dFeatureDefinition::Fillet(fillet) => {
+                let points = match &fillet.edges {
+                    F3dEdgeSel::Points(points) => points,
+                    F3dEdgeSel::Unresolved { reason } => return Err(format!("{}: {reason}", feature.name)),
+                };
+                let Some(&radius) = fillet.radii.first() else {
+                    return Err(format!("{}: it states no radius for its edges", feature.name));
+                };
+                let fitted = points.iter().copied().map(|point| Position(Vec3::from(point))).collect();
+                let edge_radii = if fillet.radii.iter().any(|other| round(*other) != round(radius)) {
+                    fillet.radii.iter().map(|radius| Expr::from(format!("{} mm", round(*radius)).as_str())).collect()
+                } else {
+                    Vec::new()
+                };
+                let kind = FeatureKind::Fillet {
+                    edges: fitted,
+                    radius: Expr::from(format!("{} mm", round(radius)).as_str()),
+                    body: None,
+                    style: match fillet.style {
+                        F3dFilletStyle::Constant => FilletStyle::Constant,
+                        F3dFilletStyle::Chord => FilletStyle::Chord,
+                    },
+                    fit: FilletFit::Exact,
+                    corner: FilletCorner::Rolling,
+                    setbacks: Vec::new(),
+                    turn: FilletTurn::Mitre,
+                    tangent_chain: false,
+                    edge_radii,
+                };
+                add(doc, kind, &feature.name)?;
             }
             F3dFeatureDefinition::None => return Err(format!("{}: this import has no rebuild for {} yet", feature.name, feature.kind.as_str())),
         }

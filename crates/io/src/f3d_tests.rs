@@ -1244,6 +1244,90 @@ fn f3d_native_a_revolve_turns_its_profile_a_full_turn() {
     assert_eq!(dir, &solidcraft_doc::Dir(solidcraft_kernel::api::record::Vec3::new(0.0, 1.0, 0.0)));
 }
 
+/// An edge of a body the history built is rounded where the point the file gives falls on it: the
+/// ten-millimetre cube loses the quarter-round's share of one edge, `(1 - π/4) r²` times its ten
+/// millimetres, and gains the round's face. The design states the point the file gives, the stated
+/// radius, and the plain round this rebuild makes: exact fit, rolling corner, mitred turn, and the
+/// picked edge alone.
+#[test]
+fn f3d_native_a_fillet_rounds_the_edge_its_points_name() {
+    use super::timeline::{F3dEdgeSel, F3dFeature, F3dFeatureDefinition, F3dFillet, F3dFilletStyle};
+    let (mut timeline, _) = square_history();
+    let radius = 0.5;
+    timeline.features.push(F3dFeature {
+        name: "Fillet 1".to_string(),
+        ordinal: 2,
+        kind: F3dFeatureKind::Fillet,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        status: F3dFeatureStatus::Decoded,
+        definition: F3dFeatureDefinition::Fillet(F3dFillet {
+            edges: F3dEdgeSel::Points(vec![[5.0, 0.0, 10.0]]),
+            radii: vec![radius],
+            style: F3dFilletStyle::Constant,
+        }),
+    });
+    let volume = 1000.0 - 10.0 * radius * radius * (1.0 - std::f64::consts::PI / 4.0);
+    let reference = crate::F3dMetric {
+        name: "Body 1".into(),
+        volume,
+        area: 600.0,
+        bbox_min: [0.0, 0.0, 0.0],
+        bbox_max: [10.0, 10.0, 10.0],
+        centroid: [5.0, 5.0, 5.0],
+        faces: 7,
+        closed: true,
+    };
+    let native = crate::f3d_native_design(&timeline, std::slice::from_ref(&reference)).expect("the cube rounds its named edge");
+    assert!(rel(native.bodies[0].volume, volume) < 1e-6, "{:?}", native.bodies[0]);
+    assert_eq!(native.bodies[0].faces, 7, "the round is one face beside the six the cube had");
+    assert!(native.bodies[0].closed);
+    assert!(native.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)), "{:?}", native.features);
+
+    let solidcraft_doc::FeatureKind::Fillet { edges, radius: stated, body, style, fit, corner, setbacks, turn, tangent_chain, edge_radii } =
+        &native.doc.features[2].kind
+    else {
+        panic!("the third feature is the fillet")
+    };
+    assert_eq!(edges, &vec![solidcraft_doc::Position(solidcraft_kernel::api::record::Vec3::new(5.0, 0.0, 10.0))], "the file's own point");
+    assert_eq!(stated, &solidcraft_doc::Expr::from("0.5 mm"));
+    assert_eq!(body, &None, "the fillet rounds the body the history has");
+    assert_eq!(style, &solidcraft_doc::FilletStyle::Constant);
+    assert_eq!(fit, &solidcraft_doc::FilletFit::Exact);
+    assert_eq!(corner, &solidcraft_doc::FilletCorner::Rolling);
+    assert!(setbacks.is_empty());
+    assert_eq!(turn, &solidcraft_doc::FilletTurn::Mitre);
+    assert!(!tangent_chain, "only the picked edge, not its chain");
+    assert!(edge_radii.is_empty(), "one radius for every edge is the fillet's own");
+}
+
+/// A fillet whose edges the decode could not restate as points is refused by name: the reason the
+/// selection carries is the reason the history gives.
+#[test]
+fn f3d_native_a_fillet_the_decode_cannot_state_says_why() {
+    use super::timeline::{F3dEdgeSel, F3dFeature, F3dFeatureDefinition, F3dFillet, F3dFilletStyle};
+    let (mut timeline, reference) = square_history();
+    timeline.features.push(F3dFeature {
+        name: "Fillet 1".to_string(),
+        ordinal: 2,
+        kind: F3dFeatureKind::Fillet,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        status: F3dFeatureStatus::Decoded,
+        definition: F3dFeatureDefinition::Fillet(F3dFillet {
+            edges: F3dEdgeSel::Unresolved { reason: "5 of its edges are stated as native references, not historical ones".to_string() },
+            radii: Vec::new(),
+            style: F3dFilletStyle::Constant,
+        }),
+    });
+    let refusal = crate::f3d_native_design(&timeline, std::slice::from_ref(&reference)).expect_err("a fillet with unmapped edges is refused");
+    assert!(
+        refusal.reasons.iter().any(|reason| reason.contains("Fillet 1: 5 of its edges are stated as native references")),
+        "{:?}",
+        refusal.reasons
+    );
+}
+
 /// The corpus' two revolutions: a rectangle drawn thirty to sixty millimetres from the axis, forty
 /// millimetres deep, turned a full turn — the ring of 339,292.007 mm³ in four faces, closed.
 ///
