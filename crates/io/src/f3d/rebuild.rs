@@ -18,7 +18,7 @@
 //! A feature's parameters drive it: the file's `d3` is the distance of the extrude that names it,
 //! so a design opened here changes with its parameters like the file does.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use solidcraft_doc::sketch::{CurveKind, Sketch};
 use solidcraft_doc::{
@@ -304,6 +304,16 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
             .map_err(|e| format!("the file's parameter {} cannot be a SolidCraft parameter: {e}", parameter.name))?;
     }
     let distances = distances_of(timeline);
+    // A sketch whose regions the file states holes in says which curves bound them; one it states no
+    // holes for says nothing about the rest of its curves.
+    let hole_bound: HashSet<&str> = timeline
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition {
+            F3dFeatureDefinition::Extrude(extrude) if extrude.holes > 0 => Some(extrude.sketch.as_str()),
+            _ => None,
+        })
+        .collect();
     let mut sketches: HashMap<&str, SketchId> = HashMap::new();
     let mut curve_ids: HashMap<&str, HashMap<String, String>> = HashMap::new();
     let mut sketch_regions: HashMap<&str, Regions> = HashMap::new();
@@ -316,7 +326,7 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                     .iter()
                     .find(|candidate| candidate.id == *sketch)
                     .ok_or_else(|| format!("{} names a sketch the decode did not read", feature.name))?;
-                let (built, ids, built_warnings, repaired) = sketch_of(source)?;
+                let (built, ids, built_warnings, repaired) = sketch_of(source, hole_bound.contains(sketch.as_str()))?;
                 warnings.extend(built_warnings);
                 let regions = regions_of(&built, repaired);
                 warnings.extend(regions.notes.iter().map(|note| format!("{}: {note}", source.name)));
@@ -738,7 +748,7 @@ fn add(doc: &mut Document, kind: FeatureKind, name: &str) -> Result<u64, String>
 /// only them — closes each chain exactly, and leaves a curve no chain runs through standing on its
 /// own points instead of being dragged onto whichever chain point happens to lie within a
 /// welding distance: this file's arcs cross the profile a few hundredths of a millimetre from it.
-fn sketch_of(source: &F3dSketch) -> Result<(Sketch, HashMap<String, String>, Vec<String>, bool), String> {
+fn sketch_of(source: &F3dSketch, states_holes: bool) -> Result<(Sketch, HashMap<String, String>, Vec<String>, bool), String> {
     let mut built = Sketch::new();
     let mut ids: HashMap<String, String> = HashMap::new();
     let mut warnings = Vec::new();
@@ -819,7 +829,12 @@ fn sketch_of(source: &F3dSketch) -> Result<(Sketch, HashMap<String, String>, Vec
         let name = format!("c{}", built.curves.len() + 1);
         let index = built.add_curve(kind, Some(name.as_str())).map_err(|e| format!("{}: {e}", source.name))?;
         if let Some(stored) = built.curves.get_mut(index) {
-            stored.construction = curve.construction;
+            // The file states the region's holes as chains of their own, so a curve no chain runs
+            // through bounds no part of a region it states: drawn as geometry it would let the
+            // region finder cut a stated region with it, which is how a rectangle hole stopped
+            // being one. A sketch whose regions the file states no holes for says nothing about
+            // the rest of its curves, and those stay drawn, as they do for a repaired profile.
+            stored.construction = curve.construction || (states_holes && !joined_ends.contains_key(&curve.id));
         }
         ids.insert(curve.id.clone(), name.clone());
     }

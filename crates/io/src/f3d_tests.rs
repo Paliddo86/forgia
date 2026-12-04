@@ -933,6 +933,7 @@ fn square_history() -> (super::timeline::F3dTimeline, crate::F3dMetric) {
                 sketch: id,
                 profile: F3dProfileSel::All,
                 termination: F3dTermination::Blind { distance: 10.0 },
+                holes: 0,
                 reversed: false,
                 operation: F3dOperation::NewBody,
             }),

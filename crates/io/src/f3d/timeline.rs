@@ -253,6 +253,9 @@ pub struct F3dExtrude {
     pub profile: F3dProfileSel,
     /// Where the one side it has ends.
     pub termination: F3dTermination,
+    /// How many holes the file states in the regions this extrude sweeps: a region the file says has
+    /// holes says which curves bound it, and one it says nothing about does not.
+    pub holes: usize,
     /// Whether it sweeps against the profile's normal.
     pub reversed: bool,
     pub operation: F3dOperation,
@@ -699,6 +702,7 @@ fn extrude_of(
     sketches: &[F3dSketch],
     states: &InputStates,
 ) -> Option<F3dExtrude> {
+    let holes = stated_holes(profile);
     let (sketch, profile) = match profile_selection(profile, sketches) {
         Ok(selection) => selection,
         Err((reason, sketch)) => return Some(unresolved_extrude(reason, sketch)),
@@ -723,7 +727,22 @@ fn extrude_of(
         Some(operation) => operation,
         None => return Some(unresolved_extrude("its operation is unresolved".to_string(), sketch)),
     };
-    Some(F3dExtrude { sketch, profile, termination, reversed, operation })
+    Some(F3dExtrude { sketch, profile, termination, holes, reversed, operation })
+}
+
+/// How many holes the file states in the regions an extrude sweeps: a region it states as a whole
+/// loop carries its hole loops, and a trimmed region carries its hole rings. A selection that states
+/// no region says nothing about holes.
+fn stated_holes(profile: &ProfileRef) -> usize {
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else { return 0 };
+    regions
+        .as_slice()
+        .iter()
+        .map(|region| match region {
+            SketchProfileRegion::Loops { loops } => loops.holes().len(),
+            SketchProfileRegion::Trimmed { hole_boundaries, .. } => hole_boundaries.len(),
+        })
+        .sum()
 }
 
 /// The point that locates the face an extrude ends at, or why this import cannot state it.
@@ -929,6 +948,7 @@ fn unresolved_extrude(reason: String, sketch: String) -> F3dExtrude {
         sketch,
         profile: F3dProfileSel::Unresolved { reason },
         termination: F3dTermination::Blind { distance: 0.0 },
+        holes: 0,
         reversed: false,
         operation: F3dOperation::NewBody,
     }
