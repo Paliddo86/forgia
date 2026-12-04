@@ -47,8 +47,8 @@ pub struct F3dNativeDesign {
     pub doc: Document,
     /// What each feature came to, in construction order.
     pub features: Vec<F3dRebuiltFeature>,
-    /// The body the design ends with.
-    pub body: F3dMetric,
+    /// The bodies the design ends with, in the order the file's body map names them.
+    pub bodies: Vec<F3dMetric>,
     /// What came over only in part, one line each.
     pub warnings: Vec<String>,
 }
@@ -170,15 +170,13 @@ impl F3dMetric {
 /// cannot select, a body that differs — is `Err` with what each feature came to and why the history
 /// was refused, and the caller imports the file's body whole instead.
 pub fn f3d_native_design(timeline: &F3dTimeline, reference: &[F3dMetric]) -> Result<F3dNativeDesign, F3dRebuildRefusal> {
-    if reference.len() != 1 {
-        return Err(F3dRebuildRefusal {
-            features: Vec::new(),
-            reasons: vec![format!("the file's body map selects {} bodies, and this import rebuilds one", reference.len())],
-        });
+    if reference.is_empty() {
+        return Err(F3dRebuildRefusal { features: Vec::new(), reasons: vec!["the file's body map names no body".to_string()] });
     }
     // The features are measured even when one of them stopped the build: the refusal says what each
     // one came to, and the ones the stop cut off are the ones that did not build.
-    let (doc, warnings, refused) = build(timeline, &reference[0].name);
+    let names: Vec<&str> = reference.iter().map(|metric| metric.name.as_str()).collect();
+    let (doc, warnings, refused) = build(timeline, &names);
     let features = measure_each(&doc, timeline);
     if let Some(reason) = refused {
         return Err(F3dRebuildRefusal { features, reasons: vec![reason] });
@@ -198,24 +196,40 @@ pub fn f3d_native_design(timeline: &F3dTimeline, reference: &[F3dMetric]) -> Res
         Ok(bodies) => bodies,
         Err(reason) => return Err(F3dRebuildRefusal { features, reasons: vec![reason] }),
     };
-    let body = match bodies.as_slice() {
-        [body] => body.clone(),
-        other => {
-            return Err(F3dRebuildRefusal {
-                features,
-                reasons: vec![format!("the history ends with {} bodies where the file's body map names one", other.len())],
-            });
-        }
-    };
-    let measured = match F3dMetric::of(&reference[0].name, &body, closed(&body)) {
+    let measured = match matched(&bodies, reference) {
         Ok(measured) => measured,
         Err(reason) => return Err(F3dRebuildRefusal { features, reasons: vec![reason] }),
     };
-    let verdict = measured.check_against(&reference[0]);
-    if let Err(reason) = verdict {
-        return Err(F3dRebuildRefusal { features, reasons: vec![reason] });
+    Ok(F3dNativeDesign { doc, features, bodies: measured, warnings })
+}
+
+/// The bodies a rebuild made, paired with the bodies the file's body map names: the file's own order,
+/// each checked against the body it matches (volume, box, centre of mass, faces).
+///
+/// A file whose body map names more than one body is a design that makes more than one, so the pairing
+/// is by measurement and never by position: each named body takes the one body closest in volume to
+/// it, and that body has to measure up to it — a design that made the same part twice is refused
+/// rather than matched twice.
+fn matched(built: &[solidcraft_doc::kernel::Body], reference: &[F3dMetric]) -> Result<Vec<F3dMetric>, String> {
+    if built.len() != reference.len() {
+        return Err(format!("the history ends with {} bodies where the file's body map names {}", built.len(), reference.len()));
     }
-    Ok(F3dNativeDesign { doc, features, body: measured, warnings })
+    let mut measured_of: Vec<Option<F3dMetric>> = built.iter().map(|body| F3dMetric::of("", body, closed(body)).ok()).collect();
+    let mut paired = Vec::with_capacity(reference.len());
+    for named in reference {
+        let closest = measured_of
+            .iter()
+            .enumerate()
+            .filter_map(|(k, metric)| metric.as_ref().map(|metric| (k, (metric.volume - named.volume).abs())))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(k, _)| k)
+            .ok_or_else(|| format!("the history ends with no body left for {}", named.name))?;
+        let mut metric = measured_of[closest].take().ok_or_else(|| format!("the body for {} was counted twice", named.name))?;
+        metric.name = named.name.clone();
+        metric.check_against(named)?;
+        paired.push(metric);
+    }
+    Ok(paired)
 }
 
 /// Whether the kernel takes a body as a closed solid: its check passing is what `closed` means for
@@ -271,18 +285,19 @@ fn evaluate(doc: &Document) -> Result<Vec<solidcraft_doc::kernel::Body>, String>
 }
 
 /// The design a decoded history makes, as far as it goes, and why it stops there: its parameters,
-/// its sketches, and the operations on them. `body` is the name the file's own body map gives the
-/// body the history ends with. The document holds the features before the one that stopped it, so
-/// the refusal can say what each of them came to.
-fn build(timeline: &F3dTimeline, body: &str) -> (Document, Vec<String>, Option<String>) {
+/// its sketches, and the operations on them. `bodies` are the names the file's own body map gives the
+/// bodies the history ends with, in its order, so each new body a feature makes takes its own name.
+/// The document holds the features before the one that stopped it, so the refusal can say what each
+/// of them came to.
+fn build(timeline: &F3dTimeline, bodies: &[&str]) -> (Document, Vec<String>, Option<String>) {
     let mut doc = Document::new("f3d");
     let mut warnings = Vec::new();
-    let refused = fill(&mut doc, &mut warnings, timeline, body).err();
+    let refused = fill(&mut doc, &mut warnings, timeline, bodies).err();
     (doc, warnings, refused)
 }
 
 /// The features of `timeline` into `doc`, in its order, warning as it goes, and why it stopped.
-fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, body: &str) -> Result<(), String> {
+fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, bodies: &[&str]) -> Result<(), String> {
     for parameter in &timeline.parameters {
         // The file's own name and expression, so the design changes with the file's parameters.
         doc.set_param(&parameter.name, &parameter.expression, None, Some("the .f3d file's parameter"))
@@ -292,6 +307,7 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
     let mut sketches: HashMap<&str, SketchId> = HashMap::new();
     let mut curve_ids: HashMap<&str, HashMap<String, String>> = HashMap::new();
     let mut sketch_regions: HashMap<&str, Regions> = HashMap::new();
+    let mut made_bodies = 0usize;
     for feature in &timeline.features {
         match &feature.definition {
             F3dFeatureDefinition::Sketch { sketch } => {
@@ -321,7 +337,11 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                     thin: None,
                 };
                 let id = add(doc, kind, &feature.name)?;
-                named_body(doc, id, extrude.operation, body);
+                let name = bodies.get(made_bodies).or_else(|| bodies.last()).copied().unwrap_or("Body");
+                named_body(doc, id, extrude.operation, name);
+                if extrude.operation == F3dOperation::NewBody {
+                    made_bodies += 1;
+                }
             }
             F3dFeatureDefinition::Revolve(revolve) => {
                 let (sketch, profiles) =
@@ -343,7 +363,11 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                     to: None,
                 };
                 let id = add(doc, kind, &feature.name)?;
-                named_body(doc, id, revolve.operation, body);
+                let name = bodies.get(made_bodies).or_else(|| bodies.last()).copied().unwrap_or("Body");
+                named_body(doc, id, revolve.operation, name);
+                if revolve.operation == F3dOperation::NewBody {
+                    made_bodies += 1;
+                }
             }
             F3dFeatureDefinition::None => return Err(format!("{}: this import has no rebuild for {} yet", feature.name, feature.kind.as_str())),
         }

@@ -976,7 +976,7 @@ fn f3d_native_a_curve_profile_sweeps_the_curves_it_names() {
         },
     );
     let native = crate::f3d_native_design(&timeline, std::slice::from_ref(&reference)).expect("the square is swept by its own curves");
-    assert!(rel(native.body.volume, 1000.0) < 1e-9, "{:?}", native.body);
+    assert!(rel(native.bodies[0].volume, 1000.0) < 1e-9, "{:?}", native.bodies[0]);
     let solidcraft_doc::FeatureKind::Extrude { profiles, .. } = &native.doc.features[1].kind else { panic!("the second feature is the extrude") };
     assert_eq!(
         profiles,
@@ -1012,8 +1012,8 @@ fn f3d_native_never_leaves_a_dead_prefix() {
     let native = crate::f3d_native_design(&timeline, std::slice::from_ref(&reference)).expect("a square and its extrude rebuild");
     assert_eq!(native.features.len(), 2);
     assert!(native.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)), "{:?}", native.features);
-    assert!(rel(native.body.volume, 1000.0) < 1e-9, "{:?}", native.body);
-    assert_eq!(native.body.faces, 6);
+    assert!(rel(native.bodies[0].volume, 1000.0) < 1e-9, "{:?}", native.bodies[0]);
+    assert_eq!(native.bodies[0].faces, 6);
 
     // A family without a rebuild refuses the whole history, with the prefix it did build reported.
     let mut unbuildable = timeline.clone();
@@ -1090,11 +1090,11 @@ fn f3d_native_portachiavi() {
                     feature.status
                 );
             }
-            println!("rebuilt body: {:.3} mm³, {} faces, closed {}", native.body.volume, native.body.faces, native.body.closed);
+            println!("rebuilt body: {:.3} mm³, {} faces, closed {}", native.bodies[0].volume, native.bodies[0].faces, native.bodies[0].closed);
             // The plan's checkpoint, for the day the union takes the join.
-            assert!(rel(native.body.volume, 12197.543) <= 1e-3, "{:?}", native.body);
-            assert_eq!(native.body.faces, 61);
-            assert!(native.body.closed);
+            assert!(rel(native.bodies[0].volume, 12197.543) <= 1e-3, "{:?}", native.bodies[0]);
+            assert_eq!(native.bodies[0].faces, 61);
+            assert!(native.bodies[0].closed);
             assert_eq!(native.features.len(), 8);
         }
         Err(refusal) => {
@@ -1225,9 +1225,9 @@ fn f3d_native_a_revolve_turns_its_profile_a_full_turn() {
         closed: true,
     };
     let native = crate::f3d_native_design(&timeline, std::slice::from_ref(&reference)).expect("the square turns about the axis beside it");
-    assert!(rel(native.body.volume, ring) < 1e-6, "{:?}", native.body);
-    assert_eq!(native.body.faces, 4);
-    assert!(native.body.closed);
+    assert!(rel(native.bodies[0].volume, ring) < 1e-6, "{:?}", native.bodies[0]);
+    assert_eq!(native.bodies[0].faces, 4);
+    assert!(native.bodies[0].closed);
     assert_eq!(native.features.len(), 2);
     assert!(native.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)), "{:?}", native.features);
     assert_eq!(native.features[1].name, "Revolve 1", "the turn keeps the file's order");
@@ -1295,9 +1295,9 @@ fn f3d_native_revolve() {
         // The cut reaches the ring face the file names in the revolution's input state, so the
         // history rebuilds whole into the file's body, one face more than the ring alone.
         let native = crate::f3d_native_design(&timeline, std::slice::from_ref(reference)).expect("the cut ends at a face of the turn");
-        assert!(rel(native.body.volume, 335405.360) < 1e-6, "{:?}", native.body);
-        assert_eq!(native.body.faces, 5);
-        assert!(native.body.closed);
+        assert!(rel(native.bodies[0].volume, 335405.360) < 1e-6, "{:?}", native.bodies[0]);
+        assert_eq!(native.bodies[0].faces, 5);
+        assert!(native.bodies[0].closed);
         assert_eq!(native.features.len(), 4);
         let cut = native.features.last().expect("the cut is the last feature");
         assert_eq!(cut.kind, "extrude");
@@ -1306,9 +1306,39 @@ fn f3d_native_revolve() {
     }
     let native = crate::f3d_native_design(&timeline, std::slice::from_ref(reference)).expect("a ring turned about the file's axis");
     assert_eq!(native.features.len(), 2);
-    assert!(rel(native.body.volume, 339292.007) < 1e-6, "{:?}", native.body);
-    assert_eq!(native.body.faces, 4);
-    assert!(native.body.closed);
+    assert!(rel(native.bodies[0].volume, 339292.007) < 1e-6, "{:?}", native.bodies[0]);
+    assert_eq!(native.bodies[0].faces, 4);
+    assert!(native.bodies[0].closed);
+}
+
+/// A file whose body map names more than one body: the history makes them all, and each body the map
+/// names is checked against the one body closest to it in volume — `multi-body.f3d`'s two bodies.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_native_a_design_of_more_than_one_body() {
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    let reference = f3d_step_bodies(&bytes, &path);
+    // The variable names one file at a time, and the batch hands it files of one body: those are
+    // ones this test says nothing about.
+    if reference.len() < 2 {
+        println!("{path} names {} body(ies): this test reads a file whose body map names more than one", reference.len());
+        return;
+    }
+    println!("\n=== {path} ===");
+    for body in &reference {
+        println!("file body {}: {:.3} mm³, {} faces, closed {}", body.name, body.volume, body.faces, body.closed);
+    }
+    let native = crate::f3d_native_design(&timeline, &reference).expect("a design of two bodies rebuilds whole");
+    assert_eq!(native.bodies.len(), reference.len(), "{:?}", native.bodies);
+    for (built, named) in native.bodies.iter().zip(&reference) {
+        println!("rebuilt {}: {:.3} mm³, {} faces, closed {}", built.name, built.volume, built.faces, built.closed);
+        assert_eq!(built.name, named.name);
+        assert!(rel(built.volume, named.volume) <= 1e-3, "{built:?}");
+        assert_eq!(built.faces, named.faces, "{built:?}");
+        assert_eq!(built.closed, named.closed, "{built:?}");
+    }
 }
 
 /// A file whose history this import does not rebuild opens as its body, with the report saying
