@@ -577,6 +577,9 @@ pub(crate) fn f3d_neutral(bytes: &[u8], file: &str) -> Result<cadmpeg_ir::codec:
     )
 }
 
+mod constraints;
+pub(crate) use constraints::{Ctx, KEPT, Locus, Role, admit, locus};
+
 mod design;
 pub use design::NativeDesign;
 
