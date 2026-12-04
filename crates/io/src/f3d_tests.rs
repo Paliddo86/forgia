@@ -14,7 +14,9 @@ use super::asm::testdata::{
 use super::brep::Body;
 use super::design::appearance::MapKind;
 use super::design::writer::DesignWriter;
-use super::timeline::{F3dFeatureKind, F3dFeatureStatus, MAX_CURVES, MAX_FEATURES, MAX_PARAMETERS, MAX_SKETCHES, f3d_timeline, over_limit};
+use super::timeline::{
+    F3dFeatureKind, F3dFeatureStatus, MAX_CONSTRAINTS, MAX_CURVES, MAX_FEATURES, MAX_PARAMETERS, MAX_SKETCHES, f3d_timeline, over_limit,
+};
 use super::timeline_report::{timeline_counts, timeline_report};
 use super::{f3d_bodies, f3d_to_step, is_f3d_path};
 use crate::StepNames;
@@ -791,7 +793,9 @@ fn a_history_past_the_limits_is_refused_not_truncated() {
     let error = over_limit(MAX_FEATURES + 1, MAX_FEATURES, "big.f3d", "features").expect_err("past the cap");
     assert!(error.contains(&(MAX_FEATURES + 1).to_string()), "{error}");
     assert!(error.contains(&format!("at most {MAX_FEATURES}")), "{error}");
-    for (max, what) in [(MAX_PARAMETERS, "parameters"), (MAX_SKETCHES, "sketches"), (MAX_CURVES, "sketch curves")] {
+    for (max, what) in
+        [(MAX_PARAMETERS, "parameters"), (MAX_SKETCHES, "sketches"), (MAX_CURVES, "sketch curves"), (MAX_CONSTRAINTS, "sketch constraints")]
+    {
         assert!(over_limit(max, max, "big.f3d", what).is_ok());
         assert!(over_limit(max + 1, max, "big.f3d", what).is_err(), "{what} past {max}");
     }
@@ -911,7 +915,7 @@ fn square_history() -> (super::timeline::F3dTimeline, crate::F3dMetric) {
         plane: Some(F3dPlane { origin: [0.0, 0.0, 0.0], normal: [0.0, 0.0, 1.0], u_axis: [1.0, 0.0, 0.0] }),
         curves,
         profiles: vec![chain],
-        constraints: 0,
+        constraints: Vec::new(),
         profile_count: 1,
     };
     let feature = |name: &str, ordinal: u64, kind, definition| F3dFeature {
@@ -1053,6 +1057,21 @@ fn f3d_features_of(timeline: &super::timeline::F3dTimeline, reference: &[crate::
     }
 }
 
+/// A copy of `timeline` with one parameter's expression stated again, and its number with it.
+fn f3d_with_parameter(timeline: &super::timeline::F3dTimeline, name: &str, expression: &str) -> super::timeline::F3dTimeline {
+    let mut changed = timeline.clone();
+    let mut found = 0;
+    for parameter in &mut changed.parameters {
+        if parameter.name == name {
+            parameter.expression = expression.to_string();
+            parameter.value = expression.strip_suffix(" mm").and_then(|value| value.parse().ok());
+            found += 1;
+        }
+    }
+    assert_eq!(found, 1, "{name} is one parameter of the file");
+    changed
+}
+
 /// The part whose history this import maps, rebuilt and measured against the body the file's
 /// own body map selects.
 ///
@@ -1139,10 +1158,8 @@ fn f3d_native_portachiavi() {
 /// changing it changes what that extrude sweeps, and putting it back gives the same body to the
 /// last bit.
 ///
-/// The plan also wants `fusion_d1` (50→80) to move the body: it does not, and cannot yet. The
-/// sketch's own dimensions are not rebuilt — [`super::rebuild::f3d_native_design`] copies the
-/// file's *solved* curves — so a sketch parameter moves nothing. That is a gap in the rebuild, not
-/// a tolerance to widen.
+/// A sketch's own dimension drives its sketch: `d1` is the 50 mm the square is wide, so 80 mm
+/// widens the body it sizes, and the file's own value brings it back.
 #[test]
 #[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
 fn f3d_native_parameters_drive_the_features_they_name() {
@@ -1153,22 +1170,8 @@ fn f3d_native_parameters_drive_the_features_they_name() {
     let volume = |features: &[crate::F3dRebuiltFeature], name: &str| -> f64 {
         features.iter().find(|feature| feature.name == name).and_then(|feature| feature.body.clone()).unwrap_or_else(|| panic!("{name} built")).volume
     };
-    let with = |name: &str, expression: &str| -> super::timeline::F3dTimeline {
-        let mut changed = timeline.clone();
-        let mut found = 0;
-        for parameter in &mut changed.parameters {
-            if parameter.name == name {
-                parameter.expression = expression.to_string();
-                parameter.value = expression.strip_suffix(" mm").and_then(|value| value.parse().ok());
-                found += 1;
-            }
-        }
-        assert_eq!(found, 1, "{name} is one parameter of the file");
-        changed
-    };
-
     let base = f3d_features_of(&timeline, &reference);
-    let thick = with("d3", "20 mm");
+    let thick = f3d_with_parameter(&timeline, "d3", "20 mm");
     let thicker = f3d_features_of(&thick, &reference);
     assert!(rel(volume(&base, "Extrude 1"), 20000.0) < 1e-9);
     assert!(rel(volume(&thicker, "Extrude 1"), 50000.0) < 1e-9, "d3 8→20 sweeps 20 mm");
@@ -1179,9 +1182,55 @@ fn f3d_native_parameters_drive_the_features_they_name() {
     assert!(rel(volume(&restored, "Extrude 1"), volume(&base, "Extrude 1")) < 1e-9);
     assert!(rel(volume(&restored, "Extrude 2"), volume(&base, "Extrude 2")) < 1e-9);
 
-    // A sketch dimension does not reach the body: the rebuild draws the solved curves as they are.
-    let wide = with("d1", "80 mm");
-    assert!(rel(volume(&f3d_features_of(&wide, &reference), "Extrude 1"), 20000.0) < 1e-9, "d1 does not drive the sketch yet");
+    // A sketch dimension reaches the body through its sketch: 50 mm wide and 8 mm thick, 80 mm wide
+    // is fifty more millimetres of it, and the file's own value states the body the file has.
+    let wide = f3d_with_parameter(&timeline, "d1", "80 mm");
+    let widened = f3d_features_of(&wide, &reference);
+    assert!(rel(volume(&widened, "Extrude 1"), 32000.0) < 1e-9, "d1 50→80 widens the square: {:.3}", volume(&widened, "Extrude 1"));
+    let narrow = f3d_with_parameter(&timeline, "d1", "50 mm");
+    let narrowed = f3d_features_of(&narrow, &reference);
+    assert!(rel(volume(&narrowed, "Extrude 1"), 20000.0) < 1e-9, "{:.3}", volume(&narrowed, "Extrude 1"));
+}
+
+/// The sketch dimension the file states sizes the body it draws: `larghezza` is the 50 mm the
+/// rectangle is wide and `spessore` the 8 mm it is extruded, so 80 mm wide sweeps 80 by 60 by 8, and
+/// the file's own value gives the body back, closed, in six faces.
+///
+/// The test reads the file its own variable names, and says nothing about one whose rectangle it
+/// does not recognise.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D_PARAMS, which is not in the repository"]
+fn f3d_native_a_sketch_dimension_drives_the_body_it_sizes() {
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D_PARAMS") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    if !timeline.parameters.iter().any(|parameter| parameter.name == "larghezza") {
+        println!("{}: no `larghezza` parameter, so this is not the file whose rectangle this test measures", path);
+        return;
+    }
+    let reference = f3d_reference_bodies(&bytes, &path);
+    let body = |timeline: &super::timeline::F3dTimeline| -> crate::F3dMetric {
+        f3d_features_of(timeline, &reference)
+            .into_iter()
+            .find(|feature| feature.name == "Estrusione 1")
+            .and_then(|feature| feature.body)
+            .expect("Estrusione 1 built")
+    };
+    let base = body(&timeline);
+    assert!(rel(base.volume, 24000.0) < 1e-9, "{base:?}");
+    assert_eq!(base.faces, 6);
+    assert!(base.closed);
+    // Fifty millimetres wide and sixty high, extruded eight: thirty millimetres more of width is
+    // three fifths more of the body.
+    let wide = f3d_with_parameter(&timeline, "larghezza", "80 mm");
+    let widened = body(&wide);
+    assert!(rel(widened.volume, 38400.0) < 1e-9, "{widened:?}");
+    // The file's own value again: the body the file has.
+    let back = f3d_with_parameter(&timeline, "larghezza", "50 mm");
+    let restored = body(&back);
+    assert!(rel(restored.volume, 24000.0) < 1e-9, "{restored:?}");
+    assert_eq!(restored.faces, 6);
+    assert!(restored.closed);
 }
 
 /// A profile turned a full turn about a line in its own plane sweeps the ring between the radii it

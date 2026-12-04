@@ -42,6 +42,9 @@ pub const MAX_SKETCHES: usize = 2000;
 /// Most solved curves a timeline may hold, over every sketch.
 pub const MAX_CURVES: usize = 20_000;
 
+/// Most constraints a timeline may hold, over every sketch.
+pub const MAX_CONSTRAINTS: usize = 20_000;
+
 /// Most features a timeline may hold.
 pub const MAX_FEATURES: usize = 2000;
 
@@ -64,6 +67,8 @@ pub struct F3dTimeline {
 /// One design parameter.
 #[derive(Debug, Clone, PartialEq)]
 pub struct F3dParameter {
+    /// The identity the file gives it, which a constraint names it by.
+    pub id: String,
     /// The name the design gives it.
     pub name: String,
     /// The expression the design stores, as written.
@@ -91,10 +96,24 @@ pub struct F3dSketch {
     /// The closed chains the file groups its curves into, each with the curves it runs through:
     /// the outlines of the regions the sketch draws.
     pub profiles: Vec<F3dLoop>,
-    /// How many constraints hold the sketch, dimensional ones among them.
-    pub constraints: usize,
+    /// The sketch's constraints, in file order, each with the parameter that drives it.
+    pub constraints: Vec<F3dConstraint>,
     /// How many closed profiles the sketch holds.
     pub profile_count: usize,
+}
+
+/// A sketch constraint as the file states it, and the parameter that drives it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct F3dConstraint {
+    /// The constraint's definition in the neutral model's own form, as the shared constraint
+    /// mapper reads it.
+    pub definition: serde_json::Value,
+    /// The value the file states, in the definition's own unit, where it states one.
+    pub value: Option<f64>,
+    /// The name of the parameter that drives it, where the file names one.
+    pub parameter: Option<String>,
+    /// Whether the file marks the constraint as a reference (driven) rather than a driver.
+    pub driven: bool,
 }
 
 /// A sketch's plane in model space, in millimetres.
@@ -489,8 +508,9 @@ pub fn f3d_timeline(bytes: &[u8], file: &str) -> Result<F3dTimeline, String> {
     over_limit(model.parameters.len(), MAX_PARAMETERS, file, "parameters")?;
     over_limit(model.sketches.len(), MAX_SKETCHES, file, "sketches")?;
     over_limit(model.sketch_entities.len(), MAX_CURVES, file, "sketch curves")?;
+    over_limit(model.sketch_constraints.len(), MAX_CONSTRAINTS, file, "sketch constraints")?;
 
-    let sketches = sketches_of(model);
+    let (sketches, sketch_warnings) = sketches_of(model);
     let read = features_of(model, &sketches);
     let unread = unread_items(&read, &items);
     // One timeline: the features the decode read and the items it could not are one list, and the
@@ -514,6 +534,7 @@ pub fn f3d_timeline(bytes: &[u8], file: &str) -> Result<F3dTimeline, String> {
             .map(|loss| F3dNote { severity: F3dSeverity::of(loss.severity), code: loss.code.to_string(), message: loss.message.clone() })
             .collect(),
     };
+    timeline.warnings.extend(sketch_warnings);
     timeline.warnings.extend(report.notes.iter().map(|note| format!("the codec noted: {note}")));
     if !timeline.features.iter().any(|feature| feature.status == F3dFeatureStatus::Decoded) {
         timeline.warnings.push(format!("{file}: the design's history holds no feature this import can express"));
@@ -573,13 +594,33 @@ fn parameter_of(parameter: &DesignParameter, names: &HashMap<&str, String>) -> F
         Some(ParameterValue::String(_)) | None => (String::new(), None),
     };
     let owner = parameter.owner.as_ref().map(|id| names.get(id.as_str()).cloned().unwrap_or_else(|| id.as_str().to_string()));
-    F3dParameter { name: parameter.name.clone(), expression: parameter.expression.clone(), unit, value, owner }
+    F3dParameter { id: parameter.id.as_str().to_string(), name: parameter.name.clone(), expression: parameter.expression.clone(), unit, value, owner }
 }
 
-/// The design's sketches, each with its own curves and constraint count.
-fn sketches_of(model: &Model) -> Vec<F3dSketch> {
+/// The identity a constraint's definition names its parameter by, where it names one. An offset
+/// states it as an object of its own, which keeps the identity under `id`.
+fn parameter_id(definition: &serde_json::Value) -> Option<&str> {
+    match definition.get("parameter")? {
+        serde_json::Value::String(id) => Some(id.as_str()),
+        stated => stated.get("id")?.as_str(),
+    }
+}
+
+/// The number a parameter stands for, in the unit its value is measured in; `None` for a
+/// parameter that carries no number of its own.
+fn parameter_number(parameter: Option<&DesignParameter>) -> Option<f64> {
+    match &parameter?.value {
+        Some(ParameterValue::Length(length)) => Some(length.get()),
+        Some(ParameterValue::Angle(angle)) => Some(angle.get()),
+        Some(ParameterValue::Real(real)) => Some(real.get()),
+        _ => None,
+    }
+}
+
+/// The design's sketches, each with its own curves and constraints, and what the read could not do.
+fn sketches_of(model: &Model) -> (Vec<F3dSketch>, Vec<String>) {
     let mut curves: HashMap<&str, Vec<F3dCurve>> = HashMap::new();
-    let mut constraints: HashMap<&str, usize> = HashMap::new();
+    let mut warnings = Vec::new();
     for entity in &model.sketch_entities {
         let (kind, geometry) = curve_of(entity.geometry.definition());
         curves.entry(entity.sketch.as_str()).or_default().push(F3dCurve {
@@ -589,10 +630,27 @@ fn sketches_of(model: &Model) -> Vec<F3dSketch> {
             geometry,
         });
     }
+    // A constraint states the parameter that drives it by identity; the timeline names parameters
+    // the way the design does.
+    let parameters: HashMap<&str, &DesignParameter> = model.parameters.iter().map(|parameter| (parameter.id.as_str(), parameter)).collect();
+    let mut constraints: HashMap<&str, Vec<F3dConstraint>> = HashMap::new();
     for constraint in &model.sketch_constraints {
-        *constraints.entry(constraint.sketch.as_str()).or_default() += 1;
+        let definition = match serde_json::to_value(&constraint.definition) {
+            Ok(definition) => definition,
+            Err(error) => {
+                warnings.push(format!("a sketch constraint was left out: the codec states it in no form this import reads ({error})"));
+                continue;
+            }
+        };
+        let parameter = parameter_id(&definition).and_then(|id| parameters.get(id)).copied();
+        constraints.entry(constraint.sketch.as_str()).or_default().push(F3dConstraint {
+            value: parameter_number(parameter),
+            parameter: parameter.map(|parameter| parameter.name.clone()),
+            driven: constraint.driving == Some(false),
+            definition,
+        });
     }
-    model
+    let sketches = model
         .sketches
         .iter()
         .zip(1u64..)
@@ -608,10 +666,11 @@ fn sketches_of(model: &Model) -> Vec<F3dSketch> {
                     curves: chain.iter().map(|used| F3dLoopCurve { curve: used.entity.as_str().to_string(), reversed: used.reversed }).collect(),
                 })
                 .collect(),
-            constraints: constraints.get(sketch.id.as_str()).copied().unwrap_or(0),
+            constraints: constraints.remove(sketch.id.as_str()).unwrap_or_default(),
             profile_count: sketch.profiles.len(),
         })
-        .collect()
+        .collect();
+    (sketches, warnings)
 }
 
 /// The plane a sketch's local coordinates sit on, where the decode resolved it.
@@ -1294,7 +1353,7 @@ mod tests {
                 curve("e2", F3dCurveKind::Circle, F3dCurveGeometry::Circle { center: [0.0, 0.0], radius: 1.0 }),
             ],
             profiles: Vec::new(),
-            constraints: 0,
+            constraints: Vec::new(),
             profile_count: 0,
         }
     }

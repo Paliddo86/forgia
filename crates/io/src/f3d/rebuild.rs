@@ -18,9 +18,9 @@
 //! A feature's parameters drive it: the file's `d3` is the distance of the extrude that names it,
 //! so a design opened here changes with its parameters like the file does.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use solidcraft_doc::sketch::{CurveKind, Sketch};
+use solidcraft_doc::sketch::{ConstraintKind, CurveKind, Sketch};
 use solidcraft_doc::{
     AxisRef, CurveSide, Dir, Direction, Document, Expr, Extent, ExtrudeConvention, FeatureKind, FilletCorner, FilletFit, FilletStyle, FilletTurn,
     Operation, PlaneRef, Position, ProfileSel, RevolveConvention, SidedCurve, SketchId,
@@ -33,6 +33,7 @@ use super::timeline::{
     F3dCurveGeometry, F3dCurveSide, F3dEdgeSel, F3dExtrude, F3dFeatureDefinition, F3dFilletStyle, F3dLoop, F3dOperation, F3dPlane, F3dProfileSel,
     F3dSidedCurve, F3dSketch, F3dTermination, F3dTimeline,
 };
+use crate::native_cad::{Ctx, KEPT, Locus, Role, admit};
 
 /// A volume may differ from the file's by this share and still be the same part.
 const VOLUME_SHARE: f64 = 1e-3;
@@ -304,6 +305,9 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
             .map_err(|e| format!("the file's parameter {} cannot be a SolidCraft parameter: {e}", parameter.name))?;
     }
     let distances = distances_of(timeline);
+    // A sketch dimension states the value of a parameter of the file's own, by name: the unit the
+    // file measures that parameter in is what the dimension has to measure.
+    let units: HashMap<&str, &str> = timeline.parameters.iter().map(|parameter| (parameter.name.as_str(), parameter.unit.as_str())).collect();
     // A sketch whose regions the file states holes in says which curves bound them; one it states no
     // holes for says nothing about the rest of its curves.
     let hole_bound: HashSet<&str> = timeline
@@ -326,7 +330,7 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                     .iter()
                     .find(|candidate| candidate.id == *sketch)
                     .ok_or_else(|| format!("{} names a sketch the decode did not read", feature.name))?;
-                let (built, ids, built_warnings, repaired) = sketch_of(source, hole_bound.contains(sketch.as_str()))?;
+                let (built, ids, built_warnings, repaired) = sketch_of(source, hole_bound.contains(sketch.as_str()), &units)?;
                 warnings.extend(built_warnings);
                 let regions = regions_of(&built, repaired);
                 warnings.extend(regions.notes.iter().map(|note| format!("{}: {note}", source.name)));
@@ -772,14 +776,24 @@ fn add(doc: &mut Document, kind: FeatureKind, name: &str) -> Result<u64, String>
     doc.add_feature(kind, Some(&free)).map_err(|e| format!("{name}: {e}"))
 }
 
-/// A decoded sketch as our own sketch: its solved curves and the points they share.
+/// A decoded sketch as our own sketch: its solved curves, the points they share, and the points
+/// the file states on their own.
 ///
 /// The points two curves share are the ones the file's own chains join: a chain runs curve by
 /// curve, so the end one curve leaves at is the end the next one starts from. Sharing them — and
 /// only them — closes each chain exactly, and leaves a curve no chain runs through standing on its
 /// own points instead of being dragged onto whichever chain point happens to lie within a
 /// welding distance: this file's arcs cross the profile a few hundredths of a millimetre from it.
-fn sketch_of(source: &F3dSketch, states_holes: bool) -> Result<(Sketch, HashMap<String, String>, Vec<String>, bool), String> {
+///
+/// The file's own constraints then go through the shared admission rule ([`admit`]): one is kept
+/// only where the sketch still solves to the file's geometry with it, loses a degree of freedom,
+/// and the dimension is driven by a parameter of the file's own, of the unit that dimension
+/// measures in.
+fn sketch_of(
+    source: &F3dSketch,
+    states_holes: bool,
+    units: &HashMap<&str, &str>,
+) -> Result<(Sketch, HashMap<String, String>, Vec<String>, bool), String> {
     let mut built = Sketch::new();
     let mut ids: HashMap<String, String> = HashMap::new();
     let mut warnings = Vec::new();
@@ -808,6 +822,10 @@ fn sketch_of(source: &F3dSketch, states_holes: bool) -> Result<(Sketch, HashMap<
         Ok(index)
     };
     let point = |built: &mut Sketch, at: Vec2| -> Result<usize, String> { built.add_point(at, None).map_err(|e| format!("{}: {e}", source.name)) };
+    // Which of the sketch's own points each locus the file's constraints name stands for: the
+    // entity, and the part of it.
+    let mut pt: HashMap<Locus, usize> = HashMap::new();
+    let mut curve_of: HashMap<String, usize> = HashMap::new();
     for curve in &source.curves {
         let Some(geometry) = &curve.geometry else {
             return Err(format!("{}: a {} curve has no geometry this import draws", source.name, curve.kind.as_str()));
@@ -815,26 +833,32 @@ fn sketch_of(source: &F3dSketch, states_holes: bool) -> Result<(Sketch, HashMap<
         let id = curve.id.as_str();
         // A curve no chain of the file runs through is drawn but is not part of any profile.
         let (joins_start, joins_end) = joined_ends.get(id).copied().unwrap_or((false, false));
-        let kind = match geometry {
-            // A point on its own is a locus for a dimension, not something the sketch draws.
+        let (kind, roles): (CurveKind, Vec<(Role, usize)>) = match geometry {
+            // A point on its own is a locus for a dimension, not something the sketch draws; the
+            // pass below places it.
             F3dCurveGeometry::Point { .. } => continue,
             F3dCurveGeometry::Line { start, end } => {
                 let a = if joins_start { endpoint(&mut built, id, false, Vec2::from(*start))? } else { point(&mut built, Vec2::from(*start))? };
                 let b = if joins_end { endpoint(&mut built, id, true, Vec2::from(*end))? } else { point(&mut built, Vec2::from(*end))? };
-                CurveKind::Line { a, b }
+                (CurveKind::Line { a, b }, vec![(Role::Start, a), (Role::End, b)])
             }
-            F3dCurveGeometry::Circle { center, radius } => CurveKind::Circle { c: point(&mut built, Vec2::from(*center))?, r: *radius },
+            F3dCurveGeometry::Circle { center, radius } => {
+                let c = point(&mut built, Vec2::from(*center))?;
+                (CurveKind::Circle { c, r: *radius }, vec![(Role::Center, c)])
+            }
             F3dCurveGeometry::Arc { center, radius, start_angle, end_angle } => {
                 let c = Vec2::from(*center);
                 let at = |angle: f64| c + Vec2::new(angle.cos(), angle.sin()) * *radius;
                 let a = if joins_start { endpoint(&mut built, id, false, at(*start_angle))? } else { point(&mut built, at(*start_angle))? };
                 let b = if joins_end { endpoint(&mut built, id, true, at(*end_angle))? } else { point(&mut built, at(*end_angle))? };
-                CurveKind::Arc { c: point(&mut built, c)?, a, b }
+                let center = point(&mut built, c)?;
+                (CurveKind::Arc { c: center, a, b }, vec![(Role::Center, center), (Role::Start, a), (Role::End, b)])
             }
             F3dCurveGeometry::Ellipse { center, major_angle, major_radius, minor_radius } => {
                 let c = Vec2::from(*center);
                 let major = c + Vec2::new(major_angle.cos(), major_angle.sin()) * *major_radius;
-                CurveKind::Ellipse { c: point(&mut built, c)?, m: point(&mut built, major)?, r: *minor_radius }
+                let center = point(&mut built, c)?;
+                (CurveKind::Ellipse { c: center, m: point(&mut built, major)?, r: *minor_radius }, vec![(Role::Center, center)])
             }
             F3dCurveGeometry::Nurbs { degree, knots, poles } => {
                 let last = poles.len().saturating_sub(1);
@@ -852,7 +876,11 @@ fn sketch_of(source: &F3dSketch, states_holes: bool) -> Result<(Sketch, HashMap<
                 let uniform = weights.iter().all(|weight| (weight - 1.0).abs() <= 1e-12);
                 let nurbs = solidcraft_doc::sketch::Nurbs { knots: knots.clone(), weights: if uniform { Vec::new() } else { weights } };
                 let degree = u8::try_from(*degree).map_err(|_| format!("{}: a spline of degree {degree}", source.name))?;
-                CurveKind::Spline { pts, control: true, degree, periodic: false, nurbs: Some(nurbs), handles: Vec::new() }
+                let ends = match (pts.first(), pts.last()) {
+                    (Some(first), Some(last)) => vec![(Role::Start, *first), (Role::End, *last)],
+                    _ => Vec::new(),
+                };
+                (CurveKind::Spline { pts, control: true, degree, periodic: false, nurbs: Some(nurbs), handles: Vec::new() }, ends)
             }
         };
         // The curve keeps a name of this sketch's own, short enough to read: the file's identity for
@@ -868,9 +896,63 @@ fn sketch_of(source: &F3dSketch, states_holes: bool) -> Result<(Sketch, HashMap<
             stored.construction = curve.construction || (states_holes && !joined_ends.contains_key(&curve.id));
         }
         ids.insert(curve.id.clone(), name.clone());
+        curve_of.insert(curve.id.clone(), index);
+        for (role, point) in roles {
+            pt.insert((curve.id.clone(), role), point);
+        }
+    }
+    // A point the file states on its own: where the sketch already has a point there, on a curve's
+    // end or centre, the file's point is that one, so a dimension naming it moves the curve it sits
+    // on; anywhere else it is a point of its own, which no profile runs through.
+    for curve in &source.curves {
+        let Some(F3dCurveGeometry::Point { at }) = &curve.geometry else { continue };
+        let at = Vec2::from(*at);
+        let welded = pt.values().copied().filter(|index| built.points.get(*index).is_some_and(|point| point.pos.dist(at) <= KEPT)).min();
+        let index = match welded {
+            Some(index) => index,
+            None => built.add_point(at, None).map_err(|e| format!("{}: {e}", source.name))?,
+        };
+        pt.insert((curve.id.clone(), Role::Point), index);
     }
     if built.curves.is_empty() {
         return Err(format!("{}: nothing in it draws a profile", source.name));
+    }
+    // The file's constraints, each kept only where the sketch still solves to the file's geometry
+    // with it, loses a degree of freedom, and the dimension states the value a parameter of the
+    // file's own states.
+    let solved = built.clone();
+    let mut dof = solidcraft_doc::sketch::solve(&mut built.clone()).dof;
+    let mut kept = 0usize;
+    let mut left_out: BTreeMap<&str, usize> = BTreeMap::new();
+    {
+        let ctx = Ctx { pt: &pt, curve_of: &curve_of, sk: &solved };
+        for constraint in &source.constraints {
+            let definition = &constraint.definition;
+            let named = constraint.parameter.as_deref().and_then(|name| units.get(name).map(|unit| (name, *unit)));
+            let mut admitted = false;
+            if !constraint.driven {
+                for candidate in ctx.candidates(definition, constraint.value) {
+                    // A dimension takes its value from the parameter the file drives it with: one
+                    // that measures something else than the dimension does would state the wrong
+                    // number, and a dimension with no parameter of the file's behind it states no
+                    // value this rebuild can follow.
+                    let param = match (candidate.value().is_some(), named) {
+                        (false, _) => None,
+                        (true, Some((name, unit))) if unit_fits(&candidate, unit) => Some(name.to_string()),
+                        (true, _) => continue,
+                    };
+                    if let Some(degrees) = admit(&mut built, candidate, param, dof, &solved) {
+                        dof = degrees;
+                        kept += 1;
+                        admitted = true;
+                        break;
+                    }
+                }
+            }
+            if !admitted {
+                *left_out.entry(definition.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default()).or_default() += 1;
+            }
+        }
     }
     if !chains_close(source, &sets) {
         return Err(format!("{}: the file's profile chain does not close in this rebuild", source.name));
@@ -933,8 +1015,25 @@ fn sketch_of(source: &F3dSketch, states_holes: bool) -> Result<(Sketch, HashMap<
             }
         }
     }
-    warnings.push(format!("{}: {} curve(s) came over, {} constraint(s) were not", source.name, built.curves.len(), source.constraints));
+    let by_kind: Vec<String> = left_out.iter().map(|(kind, count)| format!("{kind} ({count})")).collect();
+    warnings.push(if by_kind.is_empty() {
+        format!("{}: {} curve(s) came over, and {kept} of its {} constraint(s)", source.name, built.curves.len(), source.constraints.len())
+    } else {
+        format!(
+            "{}: {} curve(s) came over, and {kept} of its {} constraint(s); left out: {}",
+            source.name,
+            built.curves.len(),
+            source.constraints.len(),
+            by_kind.join(", ")
+        )
+    });
     Ok((built, ids, warnings, repaired))
+}
+
+/// Whether a parameter measured in `unit` states the number `kind` measures: millimetres for a
+/// length, radians or degrees for an angle.
+fn unit_fits(kind: &ConstraintKind, unit: &str) -> bool {
+    if kind.is_angle() { matches!(unit, "rad" | "deg") } else { unit == "mm" }
 }
 
 fn round(value: f64) -> f64 {

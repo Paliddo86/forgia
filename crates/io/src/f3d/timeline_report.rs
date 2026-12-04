@@ -80,7 +80,7 @@ pub fn timeline_report(timeline: &F3dTimeline, file: &str) -> String {
             sketch.name,
             curves.len(),
             curves.join(", "),
-            sketch.constraints,
+            sketch.constraints.len(),
             sketch.profile_count,
             match &sketch.plane {
                 Some(plane) => format!(
