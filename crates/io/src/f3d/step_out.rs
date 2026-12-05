@@ -309,6 +309,151 @@ fn outer_loop(body: &Body, face: usize) -> Option<usize> {
     widest.map(|(index, _)| index)
 }
 
+/// A surface's own rotation, for cutting a face's loop where it crosses a meridian: what a
+/// cylinder, cone or torus has and STEP's `u` is the angle of.
+struct Meridian {
+    /// A point of the axis.
+    origin: P3,
+    /// The axis direction, unit.
+    axis: P3,
+    /// The frame's `u = 0` direction, unit.
+    x: P3,
+    /// The frame's `u = pi/2` direction (`axis x x`), unit.
+    y: P3,
+}
+
+impl Meridian {
+    /// The frame of an analytic surface of revolution, or `None` for any other surface: a face on
+    /// these is the only one a meridian cut helps.
+    fn of(surface: &Surface) -> Option<Self> {
+        let (origin, axis, ref_dir) = match surface {
+            Surface::Cone { origin, axis, ref_dir, .. } => (*origin, *axis, *ref_dir),
+            Surface::Torus { center, axis, ref_dir, .. } => (*center, *axis, *ref_dir),
+            _ => return None,
+        };
+        let axis = normalize(axis);
+        let x = normalize(sub(ref_dir, scale(axis, dot(ref_dir, axis))));
+        if !(norm(axis) > 0.5 && norm(x) > 0.5 && axis.iter().chain(&x).all(|c| c.is_finite())) {
+            return None;
+        }
+        Some(Self { origin, axis, x, y: cross(axis, x) })
+    }
+
+    /// The angle `p` makes about the axis: the surface's own `u`, in [0, 2 pi).
+    fn angle(&self, p: P3) -> f64 {
+        let d = sub(p, self.origin);
+        dot(d, self.y).atan2(dot(d, self.x)).rem_euclid(std::f64::consts::TAU)
+    }
+
+    /// The meridian's own direction in the plane of `u`.
+    fn along(&self, u: f64) -> P3 {
+        let (s, c) = u.sin_cos();
+        add(scale(self.x, c), scale(self.y, s))
+    }
+
+    /// The normal of the meridian's plane: positive on the `u` side, negative on the opposite one.
+    fn across(&self, u: f64) -> P3 {
+        let (s, c) = u.sin_cos();
+        sub(scale(self.y, c), scale(self.x, s))
+    }
+}
+
+/// The parameters inside `range` at which `curve` meets the meridian `u` of `surface`, solved in
+/// closed form: a line and a circle are solved outright, a helix meets the meridian every turn.
+/// Empty for a curve with no closed form for it (a B-spline) and for one that runs *along* the
+/// meridian, which needs no cut.
+fn meridian_crossings(surface: &Surface, curve: &Curve, u: f64, range: [f64; 2]) -> Vec<f64> {
+    const TAU: f64 = std::f64::consts::TAU;
+    let Some(meridian) = Meridian::of(surface) else { return Vec::new() };
+    let [start, end] = range;
+    if !(start < end && start.is_finite() && end.is_finite()) {
+        return Vec::new();
+    }
+    // A cut this close to an end would make a sliver, and the end is a vertex already.
+    let margin = 1e-9 * (end - start);
+    let along = meridian.along(u);
+    let across = meridian.across(u);
+    // The half of the meridian's plane the angle `u` is on: the other half is `u + pi`.
+    let on_this_side = |p: P3| dot(sub(p, meridian.origin), along) > 0.0;
+    let mut out: Vec<f64> = Vec::new();
+    match curve {
+        Curve::Line { origin, dir } => {
+            let denominator = dot(*dir, across);
+            if !(denominator.abs() > 1e-9 * norm(*dir)) {
+                return Vec::new();
+            }
+            let t = -dot(sub(*origin, meridian.origin), across) / denominator;
+            if t > start + margin && t < end - margin && on_this_side(curve.eval(t)) {
+                out.push(t);
+            }
+        }
+        Curve::Ellipse { center, normal, major_dir, major, minor } => {
+            // `p(t) = center + major cos t major_dir + minor sin t (normal x major_dir)` against
+            // the meridian's plane: `a cos t + b sin t + c = 0`.
+            let y_dir = cross(*normal, *major_dir);
+            let a = major * dot(*major_dir, across);
+            let b = minor * dot(y_dir, across);
+            let c = dot(sub(*center, meridian.origin), across);
+            let radius = a.hypot(b);
+            if !(radius > 0.0 && radius.is_finite()) || c.abs() > radius {
+                return Vec::new();
+            }
+            let phase = b.atan2(a);
+            let offset = (-c / radius).clamp(-1.0, 1.0).acos();
+            for angle in [phase + offset, phase - offset] {
+                let first = ((start - angle) / TAU).ceil() as i64;
+                let last = ((end - angle) / TAU).floor() as i64;
+                for turn in first..=last {
+                    let t = angle + TAU * turn as f64;
+                    if t > start + margin && t < end - margin && on_this_side(curve.eval(t)) {
+                        out.push(t);
+                    }
+                }
+            }
+        }
+        Curve::Helix(helix) => {
+            // A helix turns about the surface's axis with its own parameter: the angle it makes is
+            // its parameter, one way or the other, from the angle of its major axis.
+            let length = norm(helix.major).max(norm(helix.pitch));
+            let about_axis = dot(helix.major, meridian.axis).abs() <= 1e-9 * length
+                && dot(helix.minor, meridian.axis).abs() <= 1e-9 * length
+                && norm(cross(helix.pitch, meridian.axis)) <= 1e-9 * length;
+            let on_axis = norm(cross(sub(helix.center, meridian.origin), meridian.axis)) <= 1e-9 * length;
+            if !(about_axis && on_axis && length > 0.0) {
+                return Vec::new();
+            }
+            let phase = dot(helix.major, meridian.y).atan2(dot(helix.major, meridian.x));
+            // Which way its parameter turns it: the sign of `du/dt` at its major axis, the cross
+            // product of the two radius vectors in the surface's frame.
+            let rate = dot(helix.major, meridian.x) * dot(helix.minor, meridian.y) - dot(helix.major, meridian.y) * dot(helix.minor, meridian.x);
+            if !(rate.abs() > 1e-12 * length * length) {
+                return Vec::new();
+            }
+            let turn = if rate > 0.0 { 1.0 } else { -1.0 };
+            let angle = turn * (u - phase);
+            let first = ((start - angle) / TAU).ceil() as i64;
+            let last = ((end - angle) / TAU).floor() as i64;
+            for k in first..=last {
+                let t = angle + TAU * k as f64;
+                if t > start + margin && t < end - margin && on_this_side(curve.eval(t)) {
+                    out.push(t);
+                }
+            }
+        }
+        // No closed form for the meridian, so no exact cut: the edge is left as it stands.
+        Curve::BSpline(_) | Curve::Interpolated { .. } | Curve::OnSurface { .. } | Curve::Unknown(_) => {}
+    }
+    out
+}
+
+/// An edge cut where a face that winds round its surface crosses the meridian its loop starts on.
+struct EdgeSplit {
+    /// The cuts, in increasing parameter, strictly inside the edge's own interval.
+    params: Vec<f64>,
+    /// The `VERTEX_POINT` written at each, made when the edge is first written.
+    vertices: Vec<Option<u64>>,
+}
+
 /// A body as STEP topology: shells of faces, and the solid or surface model that holds them.
 struct BodyWriter<'a> {
     w: &'a mut StepWriter,
@@ -318,7 +463,11 @@ struct BodyWriter<'a> {
     place: Placement3,
     warnings: Vec<String>,
     vertices: Vec<Option<u64>>,
-    edges: Vec<Option<u64>>,
+    /// The pieces of each edge, in increasing parameter: one for an edge no face cut, more where
+    /// [`BodyWriter::split_winding_edges`] cut it, so that every face using it sees the same pieces.
+    edges: Vec<Option<Vec<u64>>>,
+    /// The cuts asked for per edge.
+    splits: Vec<Option<EdgeSplit>>,
     surfaces: Vec<Option<Emitted>>,
 }
 
@@ -332,6 +481,7 @@ impl<'a> BodyWriter<'a> {
             warnings: Vec::new(),
             vertices: vec![None; body.vertices.len()],
             edges: vec![None; body.edges.len()],
+            splits: (0..body.edges.len()).map(|_| None).collect(),
             surfaces: vec![None; body.surfaces.len()],
         }
     }
@@ -339,6 +489,7 @@ impl<'a> BodyWriter<'a> {
     /// The body's topology; the closed flag says whether it is a solid (true) or a surface model
     /// (false), or `None` when no face could be written at all.
     fn write(&mut self) -> Option<(u64, bool)> {
+        self.split_winding_edges();
         let body = self.body;
         // Every edge first: one warning per edge with no exact STEP curve, and no face that uses
         // one is written afterwards. Edges a face does not use stay unwritten.
@@ -414,6 +565,60 @@ impl<'a> BodyWriter<'a> {
         Some((self.w.fresh(format!("SHELL_BASED_SURFACE_MODEL({name},({}))", refs(&list))), false))
     }
 
+    /// Cut, before anything is written, every edge of a face on an analytic periodic surface — a
+    /// cylinder, cone or torus — where it crosses the meridian the face's loop starts on.
+    ///
+    /// A reader counts a loop's turns round a surface a sample at a time over each edge
+    /// (`solidcore/crates/solidcore-step/src/assembly/seams.rs:668`, sixteen samples an edge) and,
+    /// on a thread's helix of eight turns, a sample steps half a turn: which way round such a step
+    /// is taken is a rounding's, and the count a face with no seam at all is judged by is noise.
+    /// A thread's cylindrical face — the land between two turns, which winds up the hole and back
+    /// down — then reads as a face that winds once, and the reader's repair refuses it.
+    ///
+    /// Cut at the meridian, no piece runs more than one turn, the count is the loop's own (zero
+    /// here, which needs no seam), and the face is read as the model holds it. The cut is the same
+    /// for every face using the edge, so the shell stays closed, and a face that winds nowhere
+    /// gains nothing but the pieces a rim of it was cut into.
+    fn split_winding_edges(&mut self) {
+        let body = self.body;
+        let mut cuts: Vec<Vec<f64>> = vec![Vec::new(); body.edges.len()];
+        for face in &body.faces {
+            let Some(surface) = body.surfaces.get(face.surface) else { continue };
+            let Some(meridian) = Meridian::of(surface) else { continue };
+            for lp in &face.loops {
+                // The meridian the loop starts on: the one through the vertex its first coedge
+                // starts at, which is where a face that winds round its surface is cut.
+                let Some(u0) = lp.first().and_then(|coedge| {
+                    let edge = body.edges.get(coedge.edge)?;
+                    let vertex = if coedge.forward { edge.vertices[0] } else { edge.vertices[1] };
+                    body.vertices.get(vertex).map(|vertex| meridian.angle(vertex.point))
+                }) else {
+                    continue;
+                };
+                for coedge in lp {
+                    let (Some(edge), Some(slot)) = (body.edges.get(coedge.edge), cuts.get_mut(coedge.edge)) else { continue };
+                    let Some(curve) = body.curves.get(edge.curve) else { continue };
+                    let reach = 1e-9 * (edge.t[1] - edge.t[0]).max(1.0);
+                    for t in meridian_crossings(surface, curve, u0, edge.t) {
+                        if !slot.iter().any(|cut| (cut - t).abs() <= reach) {
+                            slot.push(t);
+                        }
+                    }
+                }
+            }
+        }
+        for (index, mut params) in cuts.into_iter().enumerate() {
+            if params.is_empty() {
+                continue;
+            }
+            params.sort_by(f64::total_cmp);
+            let vertices = vec![None; params.len()];
+            if let Some(slot) = self.splits.get_mut(index) {
+                *slot = Some(EdgeSplit { params, vertices });
+            }
+        }
+    }
+
     /// One face's `ADVANCED_FACE`, or why it is not written: no exact surface, a loop it cannot
     /// write, or a reference the body does not hold. The message names no geometry kind, so the
     /// one warning that names a refused surface or curve stays unique.
@@ -439,9 +644,20 @@ impl<'a> BodyWriter<'a> {
             }
             let mut uses = Vec::with_capacity(lp.len());
             for coedge in lp {
-                let edge =
-                    self.edges.get(coedge.edge).copied().flatten().ok_or_else(|| format!("it uses edge {}, which is not written", coedge.edge))?;
-                uses.push(self.w.fresh(format!("ORIENTED_EDGE('',*,*,#{edge},{})", flag(coedge.forward))));
+                // Why an edge is not written is its own warning; this one only says the face
+                // depends on it.
+                let pieces = self.edge(coedge.edge).map_err(|_| format!("it uses edge {}, which is not written", coedge.edge))?;
+                // A cut edge is used as its pieces, the way the coedge runs: forward, the pieces in
+                // parameter order, reversed, the same pieces the other way round.
+                if coedge.forward {
+                    for piece in &pieces {
+                        uses.push(self.w.fresh(format!("ORIENTED_EDGE('',*,*,#{piece},.T.)")));
+                    }
+                } else {
+                    for piece in pieces.iter().rev() {
+                        uses.push(self.w.fresh(format!("ORIENTED_EDGE('',*,*,#{piece},.F.)")));
+                    }
+                }
             }
             let edges = self.w.fresh(format!("EDGE_LOOP('',({}))", refs(&uses)));
             let kind = if Some(loop_index) == outer { "FACE_OUTER_BOUND" } else { "FACE_BOUND" };
@@ -459,24 +675,48 @@ impl<'a> BodyWriter<'a> {
         Ok(self.w.fresh(format!("ADVANCED_FACE('',({}),#{},{})", refs(&bounds), emitted.id, flag(!reverse))))
     }
 
-    /// One edge's `EDGE_CURVE`, or why it is not written. STEP's `same_sense` is `.T.` because the
-    /// model's edges already run along increasing parameter of their curve.
-    fn edge(&mut self, index: usize) -> Result<u64, String> {
-        if let Some(id) = self.edges.get(index).copied().flatten() {
-            return Ok(id);
+    /// One edge's `EDGE_CURVE`s, in increasing parameter, or why it is not written. STEP's
+    /// `same_sense` is `.T.` because the model's edges already run along increasing parameter of
+    /// their curve, so an edge cut at a meridian is written as one `EDGE_CURVE` per piece, all on
+    /// the same curve, each between the vertices the cut put there.
+    fn edge(&mut self, index: usize) -> Result<Vec<u64>, String> {
+        if let Some(pieces) = self.edges.get(index).and_then(Option::as_ref) {
+            return Ok(pieces.clone());
         }
         let body = self.body;
         let edge = body.edges.get(index).ok_or_else(|| "the body does not hold it".to_string())?;
         let curve = body.curves.get(edge.curve).ok_or_else(|| format!("its curve {} is not in the body", edge.curve))?;
         let geometry = self.curve_entity(curve)?;
         let [start, end] = edge.vertices;
-        let start = self.vertex(start)?;
-        let end = self.vertex(end)?;
-        let id = self.w.fresh(format!("EDGE_CURVE('',#{start},#{end},#{geometry},.T.)"));
-        if let Some(slot) = self.edges.get_mut(index) {
-            *slot = Some(id);
+        let params: Vec<f64> = self.splits.get(index).and_then(Option::as_ref).map_or_else(Vec::new, |split| split.params.clone());
+        let mut ends = Vec::with_capacity(params.len() + 2);
+        ends.push(self.vertex(start)?);
+        for (cut, t) in params.iter().enumerate() {
+            let written = self.splits.get(index).and_then(Option::as_ref).and_then(|split| split.vertices.get(cut)).copied().flatten();
+            let id = match written {
+                Some(id) => id,
+                None => {
+                    let point = curve.eval(*t);
+                    let position = self.point(point)?;
+                    let id = self.w.fresh(format!("VERTEX_POINT('',#{position})"));
+                    if let Some(split) = self.splits.get_mut(index).and_then(Option::as_mut).and_then(|split| split.vertices.get_mut(cut)) {
+                        *split = Some(id);
+                    }
+                    id
+                }
+            };
+            ends.push(id);
         }
-        Ok(id)
+        ends.push(self.vertex(end)?);
+        let mut pieces = Vec::with_capacity(ends.len() - 1);
+        for pair in ends.windows(2) {
+            let (Some(&from), Some(&to)) = (pair.first(), pair.get(1)) else { continue };
+            pieces.push(self.w.fresh(format!("EDGE_CURVE('',#{from},#{to},#{geometry},.T.)")));
+        }
+        if let Some(slot) = self.edges.get_mut(index) {
+            *slot = Some(pieces.clone());
+        }
+        Ok(pieces)
     }
 
     fn vertex(&mut self, index: usize) -> Result<u64, String> {

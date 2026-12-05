@@ -1823,3 +1823,53 @@ fn f3d_native_a_selected_hole_cuts_its_region_instead_of_adding_a_body() {
     assert_eq!(body.faces, 21, "{body:?}");
     assert!(body.closed, "{body:?}");
 }
+
+/// A thread the file models as geometry, not as a cosmetic thread, restated as STEP. The hole's
+/// wall is a band on a cylinder whose loop climbs the thread's turns and comes back down, so the
+/// loop winds round its surface and back and its net turn is none. The writer cuts every edge of
+/// such a face where it crosses the meridian its loop starts on, so no piece runs more than one
+/// turn, the reader counts the loop's own turns — none — and takes the face as it stands:
+/// `thread-modeled-M6-blind.f3d` restates as 12 faces and `thread-modeled-M8-through.f3d` as 10,
+/// each closed, which is what each file's own body holds.
+///
+/// The variable names one file at a time, and the batch hands it the corpus: a file whose thread
+/// is not modelled geometry is one this test says nothing about.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_a_modelled_thread_restates_as_step() {
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let read = f3d_bodies(&bytes, &path).expect("the file reads as bodies");
+    // A helix of two turns or more is a thread's groove modelled as geometry; a cosmetic thread
+    // states its thread and leaves the wall plain.
+    let modelled = read.bodies.iter().any(|body| {
+        body.body.curves.iter().any(|curve| match curve {
+            super::brep::Curve::Helix(helix) => (helix.range[1] - helix.range[0]).abs() >= 2.0 * std::f64::consts::TAU,
+            _ => false,
+        })
+    });
+    if !modelled {
+        println!("{path} models no thread as geometry: this test reads thread-modeled-M6-blind.f3d and thread-modeled-M8-through.f3d");
+        return;
+    }
+    println!("\n=== {path} ===");
+    let faces: usize = read.bodies.iter().map(|body| body.body.faces.len()).sum();
+    println!("file body: {faces} faces");
+    let (text, warnings) = f3d_to_step(&bytes, &path).expect("the design restates as STEP");
+    println!("step text: {} bytes, {} warning(s)", text.len(), warnings.len());
+    assert_eq!(text.matches("CLOSED_SHELL(").count(), 1, "the file's one shell arrives closed");
+    assert_eq!(text.matches("ADVANCED_FACE(").count(), faces, "every face of the file is written");
+    let feature = crate::step_import_feature_named(text.as_bytes(), "threaded.step", StepNames::default()).expect("the STEP text reads");
+    assert_eq!(feature.import.bodies.len(), 1, "{:?}", feature.warnings);
+    let body = &feature.import.bodies[0];
+    let metric = crate::F3dMetric::of(&body.name, &body.body, body.closed).expect("the restated body measures");
+    println!("step body: {:.3} mm³, {:.3} mm², {} faces, closed {}", metric.volume, metric.area, metric.faces, metric.closed);
+    assert_eq!(metric.faces, faces, "the restated body holds every face of the file's: {metric:?}");
+    assert!(metric.closed, "the restated body is closed: {metric:?}");
+    assert!(metric.volume > 0.0, "the restated body encloses something: {metric:?}");
+    // What the import refuses of the geometry, never the file's own summary of what it did not
+    // read: a face or an edge left out, or a solid come in as surfaces.
+    let refused: Vec<&String> =
+        feature.warnings.iter().filter(|warning| warning.contains("left out") || warning.contains("imported as surfaces")).collect();
+    assert!(refused.is_empty(), "no face is refused: {refused:?}");
+}
