@@ -11,7 +11,7 @@ use super::asm::testdata::{
     HistoryBody, UNITS, blend_without_stored_blob, cone_blob, cube_blob, cylinder_blob, history_blob, revolution_blob, sphere_blob, torus_blob,
     truncated, worked_example_states,
 };
-use super::brep::Body;
+use super::brep::{Body, Surface};
 use super::design::appearance::MapKind;
 use super::design::writer::DesignWriter;
 use super::timeline::{
@@ -1527,6 +1527,59 @@ fn f3d_native_a_design_of_more_than_one_body() {
         assert_eq!(built.faces, named.faces, "{built:?}");
         assert_eq!(built.closed, named.closed, "{built:?}");
     }
+}
+
+/// The threaded hole of `battuta_pomello_carmelo.f3d` restated as STEP: a body whose faces include
+/// the ruled surfaces between a thread's helices, which the writer leaves out no more — the helix
+/// goes in as the model's own degree-7 B-spline in v, and the ruled face as the linear blend of
+/// its tracks in u.
+///
+/// The native B-rep's volume is not measurable in this crate (no `volume()` on `brep::Body`), so
+/// this test proves the restated body is `measurable + 8 faces + closed + nothing left out`, not
+/// that its volume equals the native body's.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_a_threaded_hole_restates_as_step() {
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let read = f3d_bodies(&bytes, &path).expect("the file reads as bodies");
+    // The variable names one file at a time, and the batch hands it the corpus: a file without a
+    // thread's ruled surfaces is one this test says nothing about.
+    if !read.bodies.iter().any(|body| body.body.surfaces.iter().any(|surface| matches!(surface, Surface::Ruled { .. }))) {
+        println!("{path} holds no ruled surface: this test reads battuta_pomello_carmelo.f3d");
+        return;
+    }
+    println!("\n=== {path} ===");
+    let (text, warnings) = f3d_to_step(&bytes, &path).expect("the design restates as STEP");
+    println!("step text: {} bytes, {} warning(s)", text.len(), warnings.len());
+    for warning in &warnings {
+        println!("  {warning}");
+    }
+    let feature = crate::step_import_feature_named(text.as_bytes(), "threaded.step", StepNames::default()).expect("the STEP text reads");
+    assert_eq!(feature.import.bodies.len(), 1, "one body restated, not {}", feature.import.bodies.len());
+    let body = &feature.import.bodies[0];
+    let metric = crate::F3dMetric::of(&body.name, &body.body, body.closed).expect("the restated body measures");
+    println!(
+        "step body: {:.3} mm³, {:.3} mm², {} faces, closed {}, bbox {:?}…{:?}",
+        metric.volume, metric.area, metric.faces, metric.closed, metric.bbox_min, metric.bbox_max
+    );
+    assert_eq!(metric.faces, 8, "the file's body is eight faces: {metric:?}");
+    assert!(metric.closed, "the restated body is closed: {metric:?}");
+    assert!(metric.volume > 0.0, "the restated body encloses something: {metric:?}");
+    // A literal match on "left out" would catch the import's own summary, "the file was imported
+    // with what follows left out:" about older history states and unselected blobs, not geometry;
+    // what this test refuses is a face or an edge left out.
+    let geometry_left_out: Vec<&String> = warnings
+        .iter()
+        .filter(|warning| {
+            (warning.contains("face") && warning.contains("left out"))
+                || (warning.contains("edge") && warning.contains("left out"))
+                || warning.contains("faces left out")
+                || warning.contains("is not written")
+                || warning.contains("left out, so the body arrives open")
+        })
+        .collect();
+    assert!(geometry_left_out.is_empty(), "nothing geometric is left out: {geometry_left_out:?}");
 }
 
 /// A file whose history this import does not rebuild opens as its body, with the report saying

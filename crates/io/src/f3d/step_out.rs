@@ -9,7 +9,10 @@
 //!
 //! - **Exact or absent.** A face is written on the exact STEP surface, or it is not written at
 //!   all and the reason is a warning naming the kind. Nothing is sampled, approximated or
-//!   closed up: a body whose faces are left out arrives open, and says so.
+//!   closed up: a body whose faces are left out arrives open, and says so. The one exception
+//!   is a helix, which STEP has no `HELIX` entity for: it goes in as the non-rational degree-7
+//!   B-spline the model already holds ([`super::brep::Helix::bspline`]), within ~6e-10 of its
+//!   radius; every other entity is exact or absent.
 //! - **No `PCURVE`.** The reader computes each face's parameter curves from its 3D edges
 //!   (`crates/kernel/src/step_in/mod.rs:1324` → `crates/smlib/src/pcurves.rs:15`), so the
 //!   writer never emits one; a face whose loop has an edge without an exact 3D curve is left
@@ -559,7 +562,10 @@ impl<'a> BodyWriter<'a> {
                 let axis = self.axis1(*origin, *axis)?;
                 exact(self.w.shared(format!("SURFACE_OF_REVOLUTION('',#{profile},#{axis})")))
             }
-            Surface::Ruled { .. } => Err("a ruled surface is not written".into()),
+            Surface::Ruled { from, to } => {
+                let surface = ruled_surface(from, to)?;
+                self.bspline_surface_entity(&surface).map_err(|why| format!("a ruled surface: {why}"))
+            }
             Surface::ArcSweep { .. } => Err("an arc sweep surface is not written".into()),
             Surface::RollingBall { radius, stored, .. } => match stored {
                 None => Err("a rolling-ball blend stored without its approximation is not written".into()),
@@ -661,7 +667,10 @@ impl<'a> BodyWriter<'a> {
                 other => Err(format!("a curve on a {} surface, which lifts exactly only on a plane", other.kind())),
             },
             Curve::Helix(helix) => {
-                Err(format!("a helix of {:.3} turns ({} knot spans) is a rational B-spline from Step 4 on", helix.turns(), helix.spans))
+                // STEP has no HELIX entity: a helix is written as the model's own B-spline of it
+                // ([`Helix::bspline`]: degree 7, C3, within 6e-10 of its radius — brep.rs), which
+                // the kernel reads like any other B_SPLINE_CURVE_WITH_KNOTS.
+                self.bspline_curve_entity(&helix.bspline(helix.spans))
             }
             Curve::Unknown(why) => Err(format!("an unknown curve ({why})")),
         }
@@ -741,6 +750,53 @@ impl<'a> BodyWriter<'a> {
         };
         Ok(Emitted { id, note: None })
     }
+}
+
+/// A ruled surface's track as the B-spline the model holds, or why the track cannot be one.
+fn ruled_track(curve: &Curve) -> Result<BSplineCurve, String> {
+    match curve {
+        Curve::Helix(helix) => Ok(helix.bspline(helix.spans)),
+        Curve::BSpline(bspline) if bspline.is_valid() => Ok(bspline.clone()),
+        Curve::BSpline(_) => Err("a malformed B-spline track".into()),
+        other => Err(format!("a {} track", other.kind())),
+    }
+}
+
+/// The two tracks as one B-spline surface, or why they cannot be one surface: STEP has no
+/// ruled-surface entity, and a ruled surface is exactly the linear blend of its tracks, a
+/// B-spline of degree 1 along u and the tracks' degree along v.
+fn ruled_surface(from: &Curve, to: &Curve) -> Result<BSplineSurface, String> {
+    let refused = |why: String| format!("a ruled surface with {why} is not written");
+    let from = ruled_track(from).map_err(refused)?;
+    let to = ruled_track(to).map_err(refused)?;
+    if !(from.degree == to.degree && from.knots == to.knots && from.mults == to.mults && from.periodic == to.periodic) {
+        return Err("a ruled surface whose tracks are not B-splines on the same knots".into());
+    }
+    let weights = match (&from.weights, &to.weights) {
+        (None, None) => None,
+        // Equal weights on both rows: the projective blend is the affine one, `(1-u)·from+u·to`.
+        (Some(a), Some(b)) if a == b => Some([a.clone(), b.clone()].concat()),
+        (Some(_), Some(_)) => {
+            return Err("a ruled surface whose tracks are rational with different weights is not written".into());
+        }
+        _ => return Err("a ruled surface whose tracks are not both rational or both non-rational".into()),
+    };
+    Ok(BSplineSurface {
+        u_degree: 1,
+        v_degree: from.degree,
+        u_knots: vec![0.0, 1.0],
+        u_mults: vec![2, 2],
+        v_knots: from.knots.clone(),
+        v_mults: from.mults.clone(),
+        nu: 2,
+        nv: from.poles.len(),
+        poles: from.poles.iter().chain(&to.poles).copied().collect(),
+        weights,
+        u_periodic: false,
+        v_periodic: from.periodic,
+        u_closed: false,
+        v_closed: from.periodic,
+    })
 }
 
 /// Whether STEP's natural normal of the surface is the model's reversed. It never is, for any
@@ -932,7 +988,7 @@ fn refs_of(items: impl Iterator<Item = String>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::brep::{BSplineCurve, BSplineCurve2d, BlendSupport, Coedge, Edge, Face, Lump, Shell, Vertex};
+    use super::super::brep::{BSplineCurve, BSplineCurve2d, BlendSupport, Coedge, Edge, Face, Helix, Lump, Shell, Vertex, helix_spans};
     use super::*;
     use solidcraft_kernel::measure;
 
@@ -1056,6 +1112,21 @@ mod tests {
         }
     }
 
+    /// A helix about z of `radius` millimetres, `turns` turns at two millimetres a turn, in the
+    /// spans its B-spline takes.
+    fn helix(radius: f64, turns: f64) -> Helix {
+        Helix {
+            center: [0.0; 3],
+            major: [radius, 0.0, 0.0],
+            minor: [0.0, radius, 0.0],
+            pitch: [0.0, 0.0, 2.0],
+            scale: 1.0,
+            growth: 0.0,
+            range: [0.0, std::f64::consts::TAU * turns],
+            spans: helix_spans(turns, 2160).unwrap_or(12),
+        }
+    }
+
     #[test]
     fn a_cube_is_a_closed_manifold_solid_brep() {
         let (text, warnings) = write(&cube());
@@ -1108,7 +1179,8 @@ mod tests {
         let torus = Surface::Torus { center: [0.0; 3], axis: [0.0, 0.0, 1.0], ref_dir: [1.0, 0.0, 0.0], major: 10.0, minor: 2.0 };
         let revolution = Surface::Revolution { curve: line(), origin: [0.0; 3], axis: [0.0, 0.0, 1.0] };
         let extrusion = Surface::Extrusion { curve: line(), dir: [0.0, 0.0, 1.0] };
-        let table: [(Surface, &str); 7] = [
+        let ruled = Surface::Ruled { from: Curve::Helix(helix(10.0, 1.0)), to: Curve::Helix(helix(8.0, 1.0)) };
+        let table: [(Surface, &str); 8] = [
             (cylinder, "CYLINDRICAL_SURFACE("),
             (cone, "CONICAL_SURFACE("),
             (sphere, "SPHERICAL_SURFACE("),
@@ -1116,6 +1188,7 @@ mod tests {
             (Surface::BSpline(bspline_surface()), "B_SPLINE_SURFACE_WITH_KNOTS("),
             (revolution, "SURFACE_OF_REVOLUTION("),
             (extrusion, "SURFACE_OF_LINEAR_EXTRUSION("),
+            (ruled, "B_SPLINE_SURFACE_WITH_KNOTS("),
         ];
         for (surface, entity) in table {
             let (text, warnings) = write(&one_face(surface.clone(), line()));
@@ -1139,6 +1212,35 @@ mod tests {
         assert!(text.contains("(BOUNDED_SURFACE()B_SPLINE_SURFACE("), "{text}");
         assert!(text.contains("RATIONAL_B_SPLINE_SURFACE(("), "{text}");
         assert!(text.contains("B_SPLINE_SURFACE_WITH_KNOTS("), "{text}");
+    }
+
+    #[test]
+    fn a_ruled_surface_of_rational_tracks_with_different_weights_is_refused() {
+        // Two rational tracks on the same knots, so only the weights differ: their projective
+        // blend is not `(1-u)·from + u·to`, and the writer refuses it instead of writing a
+        // surface that is not the ruled one.
+        let track = |weights: [f64; 3]| {
+            Curve::BSpline(BSplineCurve {
+                degree: 2,
+                knots: vec![0.0, 1.0],
+                mults: vec![3, 3],
+                poles: vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+                weights: Some(weights.to_vec()),
+                periodic: false,
+            })
+        };
+        let ruled = Surface::Ruled { from: track([1.0, 1.0, 1.0]), to: track([1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0]) };
+        let (text, warnings) = write(&one_face(ruled, line()));
+        assert_eq!(faces_written(&text), 0, "a refused ruled surface writes no face:\n{text}");
+        assert!(!text.contains("B_SPLINE_SURFACE("), "{text}");
+        let naming: Vec<&String> = warnings.iter().filter(|w| w.contains("ruled")).collect();
+        assert_eq!(naming.len(), 1, "{warnings:?}");
+        assert!(naming[0].contains("face 0 is left out") && naming[0].contains("different weights"), "{warnings:?}");
+        // The same weights on both rows blend to the affine `(1-u)·from + u·to`, so they are written.
+        let equal = Surface::Ruled { from: track([0.5; 3]), to: track([0.5; 3]) };
+        let (text, warnings) = write(&one_face(equal, line()));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(faces_written(&text), 1, "{text}");
     }
 
     #[test]
@@ -1210,12 +1312,13 @@ mod tests {
             surface: Box::new(plane()),
             pcurve: BSplineCurve2d { degree: 1, knots: vec![0.0, 1.0], mults: vec![2, 2], poles: vec![[0.0, 0.0], [1.0, 1.0]], weights: None },
         };
-        let table: [(Curve, &str); 5] = [
+        let table: [(Curve, &str); 6] = [
             (line(), "LINE("),
             (circle, "CIRCLE("),
             (ellipse, "ELLIPSE("),
             (cubic, "B_SPLINE_CURVE_WITH_KNOTS("),
             (rational, "RATIONAL_B_SPLINE_CURVE(("),
+            (Curve::Helix(helix(10.0, 1.0)), "B_SPLINE_CURVE_WITH_KNOTS("),
         ];
         for (curve, entity) in table {
             let (text, warnings) = write(&one_face(plane(), curve));
@@ -1266,22 +1369,12 @@ mod tests {
 
     #[test]
     fn every_refused_curve_kind_leaves_its_face_out_and_names_the_kind() {
-        let helix = Curve::Helix(super::super::brep::Helix {
-            center: [0.0; 3],
-            major: [10.0, 0.0, 0.0],
-            minor: [0.0, 10.0, 0.0],
-            pitch: [0.0, 0.0, 2.0],
-            scale: 1.0,
-            growth: 0.0,
-            range: [0.0, std::f64::consts::TAU],
-            spans: 12,
-        });
         let on_cylinder = Curve::OnSurface {
             surface: Box::new(Surface::Cone { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], ref_dir: [1.0, 0.0, 0.0], radius: 5.0, half_angle: 0.0 }),
             pcurve: BSplineCurve2d { degree: 1, knots: vec![0.0, 1.0], mults: vec![2, 2], poles: vec![[0.0, 0.0], [1.0, 1.0]], weights: None },
         };
         let unknown = Curve::Unknown("a curve the file did not describe".into());
-        let table: [(Curve, &str); 3] = [(helix, "helix"), (on_cylinder, "cylinder"), (unknown, "unknown")];
+        let table: [(Curve, &str); 2] = [(on_cylinder, "cylinder"), (unknown, "unknown")];
         for (curve, kind) in table {
             let (text, warnings) = write(&one_face(plane(), curve));
             assert_eq!(faces_written(&text), 0, "{kind} wrote a face:\n{text}");
