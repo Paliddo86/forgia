@@ -19,13 +19,16 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
+use cadmpeg_ir::features::holes::{
+    HoleBottom, HoleConstruction, HoleKind, HolePlacement, HoleProfileFilter, HoleShape, HoleSpecification, HoleThreadDepth, ThreadHand,
+};
 use cadmpeg_ir::features::{
-    AngularTermination, BooleanOp, DesignParameter, EdgeSelection, ExtrudeDirection, ExtrudeExtent, FaceSelection, Feature, FeatureInputTopology,
-    FeatureOperation, LinearTermination, NativeFeatureKind, NonEmptyMembers, ParameterValue, PlanarProfileRef, ProfileRef, RevolveConstruction,
-    RevolveExtent, SketchProfileBoundaryUse, SketchProfileRegion,
+    AngularTermination, BooleanOp, DesignParameter, EdgeSelection, ExtrudeDirection, ExtrudeExtent, FaceSelection, Feature, FeatureDirection3,
+    FeatureInputTopology, FeatureOperation, LinearTermination, NativeFeatureKind, NonEmptyMembers, ParameterValue, PlanarProfileRef, ProfileRef,
+    RevolveConstruction, RevolveExtent, SketchProfileBoundaryUse, SketchProfileRegion,
 };
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::sketches::{OrderedMajorRadius, ReferenceLineDirection, SketchGeometryDefinition, SketchId, SketchPlacement};
 use cadmpeg_ir::units::FinitePoint2;
 
@@ -47,6 +50,10 @@ pub const MAX_CONSTRAINTS: usize = 20_000;
 
 /// Most features a timeline may hold.
 pub const MAX_FEATURES: usize = 2000;
+
+/// What a hole states when its thread is source-native geometry rather than a named standard: the
+/// file keeps the thread as the shape it cut, not as the parameters a thread is rebuilt from.
+const NATIVE_THREAD: &str = "its thread is native geometry with no standard";
 
 /// A `.f3d` file's parametric history, read as far as this import can express it.
 #[derive(Debug, Clone, PartialEq)]
@@ -261,6 +268,7 @@ pub enum F3dFeatureDefinition {
     Extrude(F3dExtrude),
     Revolve(F3dRevolve),
     Fillet(F3dFillet),
+    Hole(F3dHole),
     /// The body the design starts from, which it did not build: the file's older history state,
     /// restated as STEP text ([`F3dBaseFeature`]).
     BaseFeature(F3dBaseFeature),
@@ -347,6 +355,97 @@ pub enum F3dFilletStyle {
     Chord,
 }
 
+/// A hole, as the file states it: where it starts, how far it goes and what shape its bore is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct F3dHole {
+    /// The identity of the sketch whose points it drills ([`F3dSketch::id`]).
+    pub sketch: String,
+    /// The sketch entities that give it its locations.
+    pub points: F3dHolePoints,
+    /// Where it ends.
+    pub termination: F3dHoleTermination,
+    /// The bore diameter, in millimetres.
+    pub diameter: Option<f64>,
+    /// The shape of its bore and of its entry.
+    pub kind: F3dHoleKind,
+    /// Where it starts and the way it drills, in model space.
+    pub placement: F3dHolePlacement,
+    /// The thread it states, where it states one.
+    pub thread: F3dThreadSel,
+}
+
+/// The sketch entities a hole starts from, as the file states them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum F3dHolePoints {
+    /// The entities that generate it, by [`F3dCurve::id`]: the sketch's points it drills at.
+    Points(Vec<String>),
+    /// A selection this import cannot restate as points: why.
+    Unresolved { reason: String },
+}
+
+/// Where a hole ends.
+#[derive(Debug, Clone, PartialEq)]
+pub enum F3dHoleTermination {
+    /// Through all the material it meets.
+    ThroughAll,
+    /// A stated distance to the shoulder, in millimetres.
+    Blind { distance: f64 },
+    /// An extent this import cannot restate: why.
+    Unresolved { reason: String },
+}
+
+/// The shape of a hole's bore and entry.
+#[derive(Debug, Clone, PartialEq)]
+pub enum F3dHoleKind {
+    /// A plain cylindrical bore.
+    Simple,
+    /// A cylindrical bore ending in a conical drill point, its included angle in degrees.
+    Drilled { tip_angle: f64 },
+    /// A bore whose shape this import cannot restate: why.
+    Unresolved { reason: String },
+}
+
+/// Where a hole starts and the way it drills.
+#[derive(Debug, Clone, PartialEq)]
+pub enum F3dHolePlacement {
+    /// A position in millimetres in model space, and a drilling direction of unit length.
+    Directed { position: [f64; 3], direction: [f64; 3] },
+    /// A placement this import cannot restate: why.
+    Unresolved { reason: String },
+}
+
+/// The thread a hole states.
+#[derive(Debug, Clone, PartialEq)]
+pub enum F3dThreadSel {
+    /// No thread: the bore is plain.
+    None,
+    /// A thread a standard names.
+    Threaded(F3dThread),
+    /// A thread this import cannot restate: why.
+    Unresolved { reason: String },
+}
+
+/// A threaded hole's standard and the geometry it states for the thread.
+#[derive(Debug, Clone, PartialEq)]
+pub struct F3dThread {
+    /// The designation the standard names the thread by, as the file writes it (`M6`).
+    pub designation: String,
+    /// The tolerance or thread class, where the file states one.
+    pub class: Option<String>,
+    /// Whether the file models the exact thread geometry rather than a cosmetic thread.
+    pub modeled: bool,
+    pub hand: F3dThreadHand,
+    /// An explicit thread length in millimetres; `None` for a thread along the whole bore.
+    pub depth: Option<f64>,
+}
+
+/// A thread's handedness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum F3dThreadHand {
+    Right,
+    Left,
+}
+
 /// Which profiles of a sketch a feature sweeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum F3dProfileSel {
@@ -419,6 +518,7 @@ pub enum F3dFeatureKind {
     Extrude,
     Revolve,
     Fillet,
+    Hole,
     Chamfer,
     Shell,
     Draft,
@@ -442,6 +542,7 @@ impl F3dFeatureKind {
             Self::Extrude => "extrude",
             Self::Revolve => "revolve",
             Self::Fillet => "fillet",
+            Self::Hole => "hole",
             Self::Chamfer => "chamfer",
             Self::Shell => "shell",
             Self::Draft => "draft",
@@ -866,7 +967,157 @@ fn definition_of(operation: &FeatureOperation, sketches: &[F3dSketch], states: &
         },
         FeatureOperation::Revolve { construction, op } => revolved_of(construction, op, sketches),
         FeatureOperation::Fillet { groups } => filleted_of(groups, states),
+        FeatureOperation::Hole { profile, profile_filter, direction, placements, shape, extent, bottom, taper_angle, .. } => {
+            F3dFeatureDefinition::Hole(hole_of(HoleStated {
+                profile: profile.as_ref(),
+                profile_filter: *profile_filter,
+                direction: direction.as_ref(),
+                placements: placements.as_deref(),
+                shape,
+                extent: extent.as_ref(),
+                bottom: *bottom,
+                taper_angle: *taper_angle,
+            }))
+        }
         _ => F3dFeatureDefinition::None,
+    }
+}
+
+/// The operands a hole states, as one group: what [`hole_of`] restates from them.
+struct HoleStated<'a> {
+    profile: Option<&'a PlanarProfileRef>,
+    profile_filter: Option<HoleProfileFilter>,
+    direction: Option<&'a FeatureDirection3>,
+    placements: Option<&'a [HolePlacement]>,
+    shape: &'a HoleShape,
+    extent: Option<&'a LinearTermination>,
+    bottom: Option<HoleBottom>,
+    taper_angle: Option<InteriorAngle>,
+}
+
+/// A hole as the file states it, restated where the file expresses it and named with the reason
+/// where it does not.
+///
+/// Nothing is filled in: a hole whose extent the file leaves unresolved is never taken for a
+/// through-all one, and a placement, a point or a diameter the file does not state is not guessed.
+/// Each part that is not restated carries its own reason, so a rebuild can name what stopped it.
+fn hole_of(stated: HoleStated<'_>) -> F3dHole {
+    let sketch = stated.profile.and_then(planar_sketch).map_or_else(String::new, |sketch| sketch.as_str().to_string());
+    let points = match (stated.profile_filter, stated.profile) {
+        (Some(HoleProfileFilter::Points), Some(PlanarProfileRef::SketchEntities { entities, .. })) => {
+            F3dHolePoints::Points(entities.as_slice().iter().map(|entity| entity.as_str().to_string()).collect())
+        }
+        (filter, profile) => F3dHolePoints::Unresolved {
+            reason: format!(
+                "its locations are taken from {} of {}, not from the points of a sketch's entities",
+                filter.map_or_else(|| "a selection".to_string(), |filter| format!("a {} selection", hole_filter_form(&filter))),
+                profile.map_or_else(|| "no profile".to_string(), |profile| format!("a {} profile", planar_form(profile))),
+            ),
+        },
+    };
+    // A tapered bore is not the cylinder this rebuild cuts, so its extent is not restated for it.
+    let termination = match stated.taper_angle {
+        Some(taper) => F3dHoleTermination::Unresolved { reason: format!("its bore is tapered {}", degrees(taper)) },
+        None => match stated.extent {
+            Some(LinearTermination::ThroughAll {}) => F3dHoleTermination::ThroughAll,
+            Some(LinearTermination::Blind { length }) => F3dHoleTermination::Blind { distance: length.get() },
+            Some(extent) => F3dHoleTermination::Unresolved { reason: format!("its extent is {}", termination_form(extent)) },
+            None => F3dHoleTermination::Unresolved { reason: "it states no extent".to_string() },
+        },
+    };
+    let kind = match stated.shape.exit_kind().as_ref() {
+        Some(exit) => F3dHoleKind::Unresolved { reason: format!("its exit is a {} treatment", hole_kind_form(exit)) },
+        None => match stated.shape.construction() {
+            HoleConstruction::Form { kind: HoleKind::Simple, .. } => F3dHoleKind::Simple,
+            HoleConstruction::Form { kind: HoleKind::SimpleDrilled { drill_point_angle }, .. } => {
+                F3dHoleKind::Drilled { tip_angle: drill_point_angle.get().to_degrees() }
+            }
+            HoleConstruction::Form { kind, .. } => F3dHoleKind::Unresolved { reason: format!("its entry is a {} hole", hole_kind_form(kind)) },
+            HoleConstruction::NativeThread { .. } => F3dHoleKind::Unresolved { reason: NATIVE_THREAD.to_string() },
+        },
+    };
+    // The file states the blind end twice, by the entry's drill angle and by the bottom's own: the
+    // rebuild cuts one cone, so the two have to be the same end of the same hole.
+    let kind = match (&kind, stated.bottom) {
+        (F3dHoleKind::Unresolved { .. }, _) => kind,
+        (F3dHoleKind::Drilled { tip_angle }, Some(HoleBottom::Angled { included_angle, depth_to_tip: false })) => {
+            if (tip_angle - included_angle.get().to_degrees()).abs() <= 1e-9 {
+                kind
+            } else {
+                F3dHoleKind::Unresolved {
+                    reason: format!("its blind end is a {} drill point where its entry states a {:.3}° one", degrees(included_angle), tip_angle),
+                }
+            }
+        }
+        (F3dHoleKind::Drilled { tip_angle }, Some(HoleBottom::Angled { included_angle, depth_to_tip: true })) => F3dHoleKind::Unresolved {
+            reason: format!("its blind depth is measured to the {} drill point's tip, not its {:.3}°", degrees(included_angle), tip_angle),
+        },
+        (_, Some(HoleBottom::Angled { included_angle, .. })) => {
+            F3dHoleKind::Unresolved { reason: format!("its blind end is a {} drill point where its bore is plain", degrees(included_angle)) }
+        }
+        (_, Some(HoleBottom::Flat)) => F3dHoleKind::Unresolved { reason: "its blind end is flat".to_string() },
+        (_, None) => kind,
+    };
+    let placement = match stated.placements {
+        Some([HolePlacement::Directed { position, direction }]) => {
+            let (at, vector) = (position.get(), direction.get());
+            let length = vector.dot(vector).sqrt();
+            if !(length > 0.0) {
+                F3dHolePlacement::Unresolved { reason: "its drilling direction has no length".to_string() }
+            } else {
+                let unit = [vector.x / length, vector.y / length, vector.z / length];
+                match stated.direction {
+                    Some(stated) if !agrees(unit, stated) => {
+                        F3dHolePlacement::Unresolved { reason: "its drilling direction is not the one its placement states".to_string() }
+                    }
+                    _ => F3dHolePlacement::Directed { position: [at.x, at.y, at.z], direction: unit },
+                }
+            }
+        }
+        Some([HolePlacement::Axis { .. }]) => {
+            F3dHolePlacement::Unresolved { reason: "it is placed on an axis read from the bodies, not on a directed placement".to_string() }
+        }
+        Some(placements) => F3dHolePlacement::Unresolved { reason: format!("it states {} placements", placements.len()) },
+        None => F3dHolePlacement::Unresolved { reason: "it states no placement".to_string() },
+    };
+    let thread = match stated.shape.construction() {
+        HoleConstruction::Form { specification: None, .. } => F3dThreadSel::None,
+        HoleConstruction::Form { specification: Some(specification), .. } => thread_of(specification),
+        HoleConstruction::NativeThread { .. } => F3dThreadSel::Unresolved { reason: NATIVE_THREAD.to_string() },
+    };
+    F3dHole { sketch, points, termination, diameter: stated.shape.diameter().map(PositiveLength::get), kind, placement, thread }
+}
+
+/// The thread a hole's standard specification states, where it states one this rebuild can make: a
+/// named designation, and a depth it measures along the bore. A clearance sizing that models no
+/// geometry is no thread at all; every other specification is named by what it does not state.
+fn thread_of(specification: &HoleSpecification) -> F3dThreadSel {
+    match specification {
+        HoleSpecification::Threaded { designation, class, modeled, hand, depth, .. } => {
+            let Some(designation) = designation.as_deref().map(str::trim).filter(|designation| !designation.is_empty()) else {
+                return F3dThreadSel::Unresolved { reason: "its thread states no designation".to_string() };
+            };
+            let depth = match depth {
+                HoleThreadDepth::HoleDepth => None,
+                HoleThreadDepth::Blind { depth } => Some(depth.get()),
+                // A tapped standard's thread stops a runout short of the bore's bottom, which is not
+                // the whole length this rebuild states.
+                HoleThreadDepth::TappedStandard => {
+                    return F3dThreadSel::Unresolved { reason: "its thread depth follows the tapped standard's runout".to_string() };
+                }
+            };
+            F3dThreadSel::Threaded(F3dThread {
+                designation: designation.to_string(),
+                class: class.clone(),
+                modeled: *modeled,
+                hand: thread_hand(*hand),
+                depth,
+            })
+        }
+        HoleSpecification::Clearance { modeled: false, clearance, .. } if clearance.is_none_or(|clearance| clearance.get() == 0.0) => {
+            F3dThreadSel::None
+        }
+        HoleSpecification::Clearance { .. } => F3dThreadSel::Unresolved { reason: "its clearance-sized bore is modeled as geometry".to_string() },
     }
 }
 
@@ -1072,11 +1323,19 @@ fn operation_form(op: &BooleanOp) -> Option<F3dOperation> {
 /// The sketch an extrude's profile names, for every planar form that carries one.
 fn profile_sketch(profile: &ProfileRef) -> Option<&SketchId> {
     match profile {
-        ProfileRef::Planar(PlanarProfileRef::Sketch(sketch))
-        | ProfileRef::Planar(PlanarProfileRef::SketchProfiles { sketch, .. })
-        | ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch, .. })
-        | ProfileRef::Planar(PlanarProfileRef::SketchEntities { sketch, .. })
-        | ProfileRef::Planar(PlanarProfileRef::SketchSelection { sketch, .. }) => Some(sketch),
+        ProfileRef::Planar(planar) => planar_sketch(planar),
+        _ => None,
+    }
+}
+
+/// The sketch a planar profile names, for every planar form that carries one.
+fn planar_sketch(profile: &PlanarProfileRef) -> Option<&SketchId> {
+    match profile {
+        PlanarProfileRef::Sketch(sketch)
+        | PlanarProfileRef::SketchProfiles { sketch, .. }
+        | PlanarProfileRef::SketchRegions { sketch, .. }
+        | PlanarProfileRef::SketchEntities { sketch, .. }
+        | PlanarProfileRef::SketchSelection { sketch, .. } => Some(sketch),
         _ => None,
     }
 }
@@ -1251,6 +1510,51 @@ fn radius_form(radius: &RadiusSpec) -> String {
     kind.replace('_', " ")
 }
 
+/// The wire name of a planar profile's own form, for a reason line.
+fn planar_form(profile: &PlanarProfileRef) -> String {
+    let form = serde_json::to_value(profile).ok();
+    let kind = form.as_ref().and_then(|value| value.get("kind")).and_then(|kind| kind.as_str()).unwrap_or("unread");
+    kind.replace('_', " ")
+}
+
+/// The wire name of a hole's location filter, for a reason line.
+fn hole_filter_form(filter: &HoleProfileFilter) -> String {
+    let form = serde_json::to_value(filter).ok();
+    form.as_ref().and_then(serde_json::Value::as_str).map(|kind| kind.replace('_', " ")).unwrap_or_else(|| "unread".to_string())
+}
+
+/// The wire name of a termination law, for a reason line.
+fn termination_form(termination: &LinearTermination) -> String {
+    let form = serde_json::to_value(termination).ok();
+    let kind = form.as_ref().and_then(|value| value.get("kind")).and_then(|kind| kind.as_str()).unwrap_or("unread");
+    kind.replace('_', " ")
+}
+
+/// The wire name of a hole's entry or exit treatment, for a reason line.
+fn hole_kind_form(kind: &HoleKind) -> String {
+    let form = serde_json::to_value(kind).ok();
+    let kind = form.as_ref().and_then(|value| value.get("kind")).and_then(|kind| kind.as_str()).unwrap_or("unread");
+    kind.replace('_', " ")
+}
+
+/// An interior angle as the degrees a reason line reads.
+fn degrees(angle: InteriorAngle) -> String {
+    format!("{:.3}°", angle.get().to_degrees())
+}
+
+/// Whether a unit drilling direction is the one the file also states, to within rounding.
+fn agrees(unit: [f64; 3], stated: &FeatureDirection3) -> bool {
+    let stated = stated.get();
+    (unit[0] * stated.x + unit[1] * stated.y + unit[2] * stated.z - 1.0).abs() <= 1e-9
+}
+
+fn thread_hand(hand: ThreadHand) -> F3dThreadHand {
+    match hand {
+        ThreadHand::Right => F3dThreadHand::Right,
+        ThreadHand::Left => F3dThreadHand::Left,
+    }
+}
+
 /// The design's timeline items as the file lists them, by ordinal: the record index of each, in
 /// authored feature order, at most `most` of them. Empty when the file carries no such list, which
 /// leaves the decoded features as the whole timeline. `most` is the cap and one, so a list past the
@@ -1335,6 +1639,7 @@ fn kind_of(operation: &FeatureOperation) -> F3dFeatureKind {
         FeatureOperation::Extrude { .. } => F3dFeatureKind::Extrude,
         FeatureOperation::Revolve { .. } => F3dFeatureKind::Revolve,
         FeatureOperation::Fillet { .. } => F3dFeatureKind::Fillet,
+        FeatureOperation::Hole { .. } => F3dFeatureKind::Hole,
         FeatureOperation::Chamfer { .. } => F3dFeatureKind::Chamfer,
         FeatureOperation::Shell { .. } => F3dFeatureKind::Shell,
         FeatureOperation::Draft { .. } => F3dFeatureKind::Draft,
@@ -1365,10 +1670,10 @@ fn family_of(operation: &FeatureOperation) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::features::{FeatureDirection3, RevolutionAxis, SketchProfileRegions};
+    use cadmpeg_ir::features::{FeatureDirection3, FinitePoint3, RevolutionAxis, SelectionMembers, SketchProfileRegions};
     use cadmpeg_ir::geometry::DirectedParameterRange;
     use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::scalar::PositiveAngle;
+    use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle};
     use cadmpeg_ir::sketches::SketchEntityId;
 
     /// A revolve about the model's `Z` axis, turning `angle` radians from its sketch.
@@ -1518,5 +1823,73 @@ mod tests {
         assert_eq!(sides, vec![F3dSidedCurve { curve: "a".to_string(), side: F3dCurveSide::Left }]);
         add_side(&mut sides, "a", F3dCurveSide::Right);
         assert_eq!(sides, vec![F3dSidedCurve { curve: "a".to_string(), side: F3dCurveSide::Both }]);
+    }
+
+    /// A profile selection of one sketch entity, as a hole that starts at points states it.
+    fn point_profile(sketch: &SketchId, entity: &str) -> PlanarProfileRef {
+        let entity = SketchEntityId::mint(format!("synthetic:test:entity#{entity}")).expect("a valid entity id");
+        PlanarProfileRef::SketchEntities { sketch: sketch.clone(), entities: SelectionMembers::try_from(vec![entity]).expect("one entity") }
+    }
+
+    /// A hole whose parts the file all states: its points, a through-all extent, a bore drilled to a
+    /// drill point, a diameter and a directed placement restate as they are, and the placement's
+    /// direction comes over at unit length.
+    #[test]
+    fn a_hole_restates_the_points_extent_and_drill_point_the_file_states() {
+        let sketch = SketchId::mint("synthetic:test:sketch#hole").expect("a valid sketch id");
+        let angle = InteriorAngle::new(118f64.to_radians()).expect("an interior angle");
+        let shape = HoleShape::new(
+            HoleConstruction::Form { kind: HoleKind::SimpleDrilled { drill_point_angle: angle }, specification: None },
+            None,
+            Some(PositiveLength::new(6.036).expect("a positive diameter")),
+        )
+        .expect("a drilled hole");
+        let placement = HolePlacement::Directed {
+            position: FinitePoint3::from_coordinates(FiniteReal::ZERO, FiniteReal::ZERO, FiniteReal::new(10.0).expect("a finite coordinate")),
+            direction: FeatureDirection3::new(Vector3::new(0.0, 0.0, -2.0)).expect("a direction"),
+        };
+        let hole = hole_of(HoleStated {
+            profile: Some(&point_profile(&sketch, "hole")),
+            profile_filter: Some(HoleProfileFilter::Points),
+            direction: None,
+            placements: Some(std::slice::from_ref(&placement)),
+            shape: &shape,
+            extent: Some(&LinearTermination::ThroughAll {}),
+            bottom: Some(HoleBottom::Angled { included_angle: angle, depth_to_tip: false }),
+            taper_angle: None,
+        });
+        assert_eq!(hole.sketch, sketch.as_str());
+        assert_eq!(hole.points, F3dHolePoints::Points(vec!["synthetic:test:entity#hole".to_string()]));
+        assert_eq!(hole.termination, F3dHoleTermination::ThroughAll);
+        assert_eq!(hole.diameter, Some(6.036));
+        assert!(matches!(hole.kind, F3dHoleKind::Drilled { tip_angle } if (tip_angle - 118.0).abs() < 1e-9), "{:?}", hole.kind);
+        assert_eq!(hole.placement, F3dHolePlacement::Directed { position: [0.0, 0.0, 10.0], direction: [0.0, 0.0, -1.0] });
+        assert_eq!(hole.thread, F3dThreadSel::None);
+    }
+
+    /// A hole whose extent the file leaves unresolved is not taken for a through-all one, and a hole
+    /// the file places nowhere gets no placement: each says why rather than filling anything in.
+    #[test]
+    fn a_hole_states_no_extent_rather_than_a_through_one_the_file_does_not_state() {
+        let sketch = SketchId::mint("synthetic:test:sketch#hole").expect("a valid sketch id");
+        let shape = HoleShape::new(HoleConstruction::form(HoleKind::Simple), None, Some(PositiveLength::new(6.036).expect("a diameter")))
+            .expect("a plain hole");
+        let hole = hole_of(HoleStated {
+            profile: Some(&point_profile(&sketch, "hole")),
+            profile_filter: Some(HoleProfileFilter::Points),
+            direction: None,
+            placements: None,
+            shape: &shape,
+            extent: Some(&LinearTermination::Unresolved {}),
+            bottom: None,
+            taper_angle: None,
+        });
+        let F3dHoleTermination::Unresolved { reason } = &hole.termination else {
+            panic!("an extent the file leaves unresolved is not a termination this import states")
+        };
+        assert!(reason.contains("unresolved"), "{reason}");
+        let F3dHolePlacement::Unresolved { reason } = &hole.placement else { panic!("a hole with no placement states no position") };
+        assert!(reason.contains("no placement"), "{reason}");
+        assert_eq!(hole.kind, F3dHoleKind::Simple, "the rest of the hole is still restated");
     }
 }

@@ -21,17 +21,19 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use solidcraft_doc::sketch::{ConstraintKind, CurveKind, Sketch};
+use solidcraft_doc::thread_forms::ThreadHand;
 use solidcraft_doc::{
     AxisRef, CurveSide, Dir, Direction, Document, Expr, Extent, ExtrudeConvention, FeatureKind, FilletCorner, FilletFit, FilletStyle, FilletTurn,
-    Operation, PlaneRef, Position, ProfileSel, RevolveConvention, SidedCurve, SketchId,
+    HoleKind, Operation, PlaneRef, Position, ProfileSel, RevolveConvention, SidedCurve, SketchId, SketchPoints,
 };
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::api::record::{Plane, Vec2, Vec3};
 use solidcraft_kernel::measure;
 
 use super::timeline::{
-    F3dCurveGeometry, F3dCurveSide, F3dEdgeSel, F3dExtrude, F3dFeatureDefinition, F3dFilletStyle, F3dLoop, F3dOperation, F3dPlane, F3dProfileSel,
-    F3dSidedCurve, F3dSketch, F3dTermination, F3dTimeline,
+    F3dCurveGeometry, F3dCurveSide, F3dEdgeSel, F3dExtrude, F3dFeatureDefinition, F3dFilletStyle, F3dHoleKind, F3dHolePlacement, F3dHolePoints,
+    F3dHoleTermination, F3dLoop, F3dOperation, F3dPlane, F3dProfileSel, F3dSidedCurve, F3dSketch, F3dTermination, F3dThreadHand, F3dThreadSel,
+    F3dTimeline,
 };
 use crate::native_cad::{Ctx, KEPT, Locus, Role, admit};
 
@@ -320,6 +322,7 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
         .collect();
     let mut sketches: HashMap<&str, SketchId> = HashMap::new();
     let mut curve_ids: HashMap<&str, HashMap<String, String>> = HashMap::new();
+    let mut point_ids: HashMap<&str, HashMap<String, String>> = HashMap::new();
     let mut sketch_regions: HashMap<&str, Regions> = HashMap::new();
     let mut made_bodies = 0usize;
     for feature in &timeline.features {
@@ -330,13 +333,14 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                     .iter()
                     .find(|candidate| candidate.id == *sketch)
                     .ok_or_else(|| format!("{} names a sketch the decode did not read", feature.name))?;
-                let (built, ids, built_warnings, repaired) = sketch_of(source, hole_bound.contains(sketch.as_str()), &units)?;
-                warnings.extend(built_warnings);
-                let regions = regions_of(&built, repaired);
+                let built = sketch_of(source, hole_bound.contains(sketch.as_str()), &units)?;
+                warnings.extend(built.warnings);
+                let regions = regions_of(&built.sketch, built.repaired);
                 warnings.extend(regions.notes.iter().map(|note| format!("{}: {note}", source.name)));
-                let id = add(doc, FeatureKind::Sketch { plane: plane_of(source.plane.as_ref())?, sketch: built }, &feature.name)?;
+                let id = add(doc, FeatureKind::Sketch { plane: plane_of(source.plane.as_ref())?, sketch: built.sketch }, &feature.name)?;
                 sketches.insert(source.id.as_str(), SketchId(id));
-                curve_ids.insert(source.id.as_str(), ids);
+                curve_ids.insert(source.id.as_str(), built.curves);
+                point_ids.insert(source.id.as_str(), built.points);
                 sketch_regions.insert(source.id.as_str(), regions);
             }
             F3dFeatureDefinition::Extrude(extrude) => {
@@ -411,6 +415,91 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                     turn: FilletTurn::Mitre,
                     tangent_chain: false,
                     edge_radii,
+                };
+                add(doc, kind, &feature.name)?;
+            }
+            F3dFeatureDefinition::Hole(hole) => {
+                // A hole is placed by the file's own directed placement and drills the way that
+                // placement says: its bore's diameter, the one extent the file states, and the shape
+                // of its end. Every part the file leaves open stops the rebuild here, by name.
+                let (position, direction) = match &hole.placement {
+                    F3dHolePlacement::Directed { position, direction } => (*position, *direction),
+                    F3dHolePlacement::Unresolved { reason } => return Err(format!("{}: {reason}", feature.name)),
+                };
+                let depth = match &hole.termination {
+                    F3dHoleTermination::ThroughAll => None,
+                    F3dHoleTermination::Blind { distance } => Some(Expr::from(format!("{} mm", round(*distance)).as_str())),
+                    F3dHoleTermination::Unresolved { reason } => return Err(format!("{}: {reason}", feature.name)),
+                };
+                let bore = match &hole.kind {
+                    F3dHoleKind::Simple => HoleKind::Simple,
+                    F3dHoleKind::Drilled { tip_angle } => HoleKind::Drilled { tip_angle: Expr::from(format!("{} deg", round(*tip_angle)).as_str()) },
+                    F3dHoleKind::Unresolved { reason } => return Err(format!("{}: {reason}", feature.name)),
+                };
+                let Some(diameter) = hole.diameter else { return Err(format!("{}: it states no bore diameter", feature.name)) };
+                let sketch = *sketches.get(hole.sketch.as_str()).ok_or_else(|| format!("{} drills a sketch that is not before it", feature.name))?;
+                let source = timeline
+                    .sketches
+                    .iter()
+                    .find(|candidate| candidate.id == hole.sketch)
+                    .ok_or_else(|| format!("{} drills a sketch the decode did not read", feature.name))?;
+                let normal = source.plane.as_ref().ok_or_else(|| format!("{} drills a sketch whose plane was not resolved", feature.name))?.normal;
+                // The file's direction and the sketch's plane are what the drill is measured against:
+                // a hole square to its sketch goes into the material on one side of it or the other,
+                // and a direction across the plane is no hole this rebuild can place.
+                let facing = direction[0] * normal[0] + direction[1] * normal[1] + direction[2] * normal[2];
+                if facing.abs() < 1.0 - 1e-9 {
+                    return Err(format!("{}: its drilling direction is not square to its sketch's plane", feature.name));
+                }
+                let ids = match &hole.points {
+                    F3dHolePoints::Points(points) => {
+                        let named = point_ids
+                            .get(hole.sketch.as_str())
+                            .ok_or_else(|| format!("{}: the point it starts from is not in its sketch", feature.name))?;
+                        points
+                            .iter()
+                            .map(|point| {
+                                named.get(point).cloned().ok_or_else(|| format!("{}: the point it starts from is not in its sketch", feature.name))
+                            })
+                            .collect::<Result<Vec<String>, String>>()?
+                    }
+                    F3dHolePoints::Unresolved { reason } => return Err(format!("{}: {reason}", feature.name)),
+                };
+                let (thread, modeled, thread_depth, hand, thread_class) = match &hole.thread {
+                    F3dThreadSel::None => (None, false, None, ThreadHand::Right, None),
+                    F3dThreadSel::Threaded(thread) => (
+                        Some(thread.designation.clone()),
+                        thread.modeled,
+                        thread.depth.map(|depth| Expr::from(format!("{} mm", round(depth)).as_str())),
+                        thread_hand(thread.hand),
+                        thread.class.clone(),
+                    ),
+                    F3dThreadSel::Unresolved { reason } => return Err(format!("{}: {reason}", feature.name)),
+                };
+                let kind = FeatureKind::Hole {
+                    position: solidcraft_doc::FacePick(Vec3::from(position)),
+                    at: None,
+                    direction: solidcraft_doc::dir_expr(Vec3::from(direction)),
+                    diameter: Expr::from(format!("{} mm", round(diameter)).as_str()),
+                    depth,
+                    hole: bore,
+                    points: Some(SketchPoints { sketch, ids, flip: facing > 0.0, single: false, legacy_face_roles: false }),
+                    thread,
+                    modeled,
+                    thread_depth,
+                    hand,
+                    thread_class,
+                    ease_out: None,
+                    face_as_drawn: false,
+                    to: None,
+                    references: Vec::new(),
+                    old_surface_start: false,
+                    mirror_outward: false,
+                    measure_from: Default::default(),
+                    auto_thread_diameter: false,
+                    saved_drill_for: None,
+                    hardware: None,
+                    far: None,
                 };
                 add(doc, kind, &feature.name)?;
             }
@@ -770,6 +859,14 @@ fn operation_of(operation: F3dOperation) -> Operation {
     }
 }
 
+/// The hand a hole's thread is cut with, as our own holes state it.
+fn thread_hand(hand: F3dThreadHand) -> ThreadHand {
+    match hand {
+        F3dThreadHand::Right => ThreadHand::Right,
+        F3dThreadHand::Left => ThreadHand::Left,
+    }
+}
+
 /// The plane a sketch is drawn on.
 fn plane_of(plane: Option<&F3dPlane>) -> Result<PlaneRef, String> {
     let Some(plane) = plane else { return Err("a sketch's plane was not resolved".to_string()) };
@@ -789,6 +886,19 @@ fn add(doc: &mut Document, kind: FeatureKind, name: &str) -> Result<u64, String>
     doc.add_feature(kind, Some(&free)).map_err(|e| format!("{name}: {e}"))
 }
 
+/// A decoded sketch as our own sketch, with the names the rebuild gave the file's own curves and
+/// points: the profiles and the features the file states are restated through them.
+struct RebuiltSketch {
+    sketch: Sketch,
+    /// The name of each curve, by the file's identity for it.
+    curves: HashMap<String, String>,
+    /// The name of each point the file states on its own, by the file's identity for it.
+    points: HashMap<String, String>,
+    warnings: Vec<String>,
+    /// Whether the profile was closed by marking one of two coincident curves construction.
+    repaired: bool,
+}
+
 /// A decoded sketch as our own sketch: its solved curves, the points they share, and the points
 /// the file states on their own.
 ///
@@ -802,13 +912,10 @@ fn add(doc: &mut Document, kind: FeatureKind, name: &str) -> Result<u64, String>
 /// only where the sketch still solves to the file's geometry with it, loses a degree of freedom,
 /// and the dimension is driven by a parameter of the file's own, of the unit that dimension
 /// measures in.
-fn sketch_of(
-    source: &F3dSketch,
-    states_holes: bool,
-    units: &HashMap<&str, &str>,
-) -> Result<(Sketch, HashMap<String, String>, Vec<String>, bool), String> {
+fn sketch_of(source: &F3dSketch, states_holes: bool, units: &HashMap<&str, &str>) -> Result<RebuiltSketch, String> {
     let mut built = Sketch::new();
     let mut ids: HashMap<String, String> = HashMap::new();
+    let mut point_ids: HashMap<String, String> = HashMap::new();
     let mut warnings = Vec::new();
     let joins = joins_of(source);
     let mut sets = chain_sets(&joins);
@@ -925,6 +1032,12 @@ fn sketch_of(
             Some(index) => index,
             None => built.add_point(at, None).map_err(|e| format!("{}: {e}", source.name))?,
         };
+        let id = built
+            .points
+            .get(index)
+            .map(|point| point.id.clone())
+            .ok_or_else(|| format!("{}: a point it states has no place in the sketch", source.name))?;
+        point_ids.insert(curve.id.clone(), id);
         pt.insert((curve.id.clone(), Role::Point), index);
     }
     if built.curves.is_empty() {
@@ -1040,7 +1153,7 @@ fn sketch_of(
             by_kind.join(", ")
         )
     });
-    Ok((built, ids, warnings, repaired))
+    Ok(RebuiltSketch { sketch: built, curves: ids, points: point_ids, warnings, repaired })
 }
 
 /// Whether a parameter measured in `unit` states the number `kind` measures: millimetres for a

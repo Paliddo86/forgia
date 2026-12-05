@@ -1686,3 +1686,39 @@ fn f3d_gadget_reads_a_zstandard_archive() {
     assert!(part.closed, "the part is a closed skin: {part:?}");
     assert!(bodies.iter().all(|body| body.closed), "every body is closed: {:?}", bodies.iter().map(|b| (b.volume, b.closed)).collect::<Vec<_>>());
 }
+
+/// The hole of `battuta_pomello_carmelo.f3d` states the points it starts from, its bore and its
+/// drill point, but not how far it goes: the file's own extent is one this codec does not admit, so
+/// the rebuild refuses the hole by name and the file opens as the body its own body map selects —
+/// 1,241.963 mm³ in eight faces.
+///
+/// The variable names one file at a time, and the batch hands it the corpus: a file whose history
+/// holds no hole is one this test says nothing about.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_native_a_hole_whose_extent_is_unresolved_stops_the_rebuild() {
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    if !timeline.features.iter().any(|feature| feature.kind == super::timeline::F3dFeatureKind::Hole) {
+        println!("{path} holds no hole: this test reads battuta_pomello_carmelo.f3d");
+        return;
+    }
+    println!("\n=== {path} ===");
+    let reference = f3d_reference_bodies(&bytes, &path);
+    assert_eq!(reference.len(), 1, "the file's body map names one body: {reference:?}");
+    let file = &reference[0];
+    println!("file body: {:.3} mm³, {} faces, closed {}", file.volume, file.faces, file.closed);
+    assert!(rel(file.volume, 1241.963089) < 1e-4, "the file's body is the one measured for it: {file:?}");
+    assert_eq!(file.faces, 8, "{file:?}");
+    assert!(file.closed, "{file:?}");
+    let refusal = crate::f3d_native_design(&timeline, &reference).expect_err("a hole whose extent is unresolved is not rebuilt");
+    print!("{}", refusal.report());
+    let hole = refusal.features.iter().find(|feature| feature.kind == "hole").expect("the history names the hole it did not build");
+    assert_eq!(hole.name, "Foratura 1", "{}", hole.name);
+    assert!(matches!(hole.status, crate::F3dRebuiltStatus::NotBuilt { .. }), "{:?}", hole.status);
+    // The feature that stopped the history carries the reason it stopped at; the ones after it only
+    // say the history stopped before them.
+    let refused = format!("{}: its extent is unresolved", hole.name);
+    assert!(refusal.reasons.iter().any(|reason| reason == &refused), "{:?}", refusal.reasons);
+}
