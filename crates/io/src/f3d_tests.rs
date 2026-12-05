@@ -15,7 +15,8 @@ use super::brep::{Body, Surface};
 use super::design::appearance::MapKind;
 use super::design::writer::DesignWriter;
 use super::timeline::{
-    F3dFeatureKind, F3dFeatureStatus, MAX_CONSTRAINTS, MAX_CURVES, MAX_FEATURES, MAX_PARAMETERS, MAX_SKETCHES, f3d_timeline, over_limit,
+    F3dCurveKind, F3dFeatureDefinition, F3dFeatureKind, F3dFeatureStatus, MAX_CONSTRAINTS, MAX_CURVES, MAX_FEATURES, MAX_PARAMETERS, MAX_SKETCHES,
+    f3d_timeline, over_limit,
 };
 use super::timeline_report::{timeline_counts, timeline_report};
 use super::{f3d_bodies, f3d_to_step, is_f3d_path};
@@ -1152,6 +1153,54 @@ fn f3d_native_portachiavi() {
             );
         }
     }
+}
+
+/// A design whose history holds a text entity — `Cubo Orbita.f3d`: a cube, then one sketch and one
+/// extrude per face, and five of those sketches state a text as well. Here the text is the part's
+/// own geometry: its glyph outlines are the profile the cuts sweep, and the file's body measures
+/// 25,850.709 mm³ in 150 faces, where a cube cut by the sketches' outlines alone would lose a
+/// millimetre layer per face.
+///
+/// The decode states the text and no geometry for it, so the sketch cannot be drawn and the whole
+/// history is refused — which is what this test holds: the case is open until the glyph outlines
+/// this file carries are drawn. The measurement of the file's own body stays the expectation the
+/// rebuild has to reach, so it is what the reference is checked for.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_a_text_entity_stops_the_history() {
+    // `SOLIDCRAFT_F3D="Cubo Orbita.f3d" cargo test -p solidcraft-io -- --ignored --nocapture f3d_a_text_entity_stops_the_history`.
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    // The variable names one file at a time, and the batch that runs the other tests hands it
+    // portachiavi: a file with no text entity in it is one this test says nothing about.
+    let first_text = timeline
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition {
+            F3dFeatureDefinition::Sketch { sketch } => timeline.sketches.iter().find(|candidate| candidate.id == *sketch),
+            _ => None,
+        })
+        .find(|sketch| sketch.curves.iter().any(|curve| curve.kind == F3dCurveKind::Text));
+    let Some(text_sketch) = first_text else {
+        println!("{path} holds no text entity: this test reads Cubo Orbita.f3d");
+        return;
+    };
+
+    // What the file's own body map selects: the body the history has to rebuild into.
+    let reference = f3d_step_bodies(&bytes, &path);
+    for body in &reference {
+        println!("file body: {:.3} mm³, {}, {} faces, closed {}", body.volume, body.area, body.faces, body.closed);
+    }
+    let file = reference.iter().max_by(|a, b| a.volume.total_cmp(&b.volume)).expect("the file's body map names a body");
+    assert!(rel(file.volume, 25850.709) <= 1e-5, "{file:?}");
+    assert_eq!(file.faces, 150, "{file:?}");
+    assert!(file.closed, "{file:?}");
+
+    let refusal = crate::f3d_native_design(&timeline, &reference).expect_err("the text curve has no geometry to draw");
+    print!("{}", refusal.report());
+    let stated = format!("{}: a text curve has no geometry this import draws", text_sketch.name);
+    assert!(refusal.reasons.iter().any(|reason| reason.contains(stated.as_str())), "{:?}", refusal.reasons);
 }
 
 /// A parameter drives the feature the file gives it to: `d3` is the distance of `Extrude 1`, so
