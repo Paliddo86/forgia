@@ -261,8 +261,18 @@ pub enum F3dFeatureDefinition {
     Extrude(F3dExtrude),
     Revolve(F3dRevolve),
     Fillet(F3dFillet),
+    /// The body the design starts from, which it did not build: the file's older history state,
+    /// restated as STEP text ([`F3dBaseFeature`]).
+    BaseFeature(F3dBaseFeature),
     /// A family this import has no neutral definition for, or a feature with nothing to build.
     None,
+}
+
+/// The body a `base_feature` starts its design from, restated the way the import restates a body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct F3dBaseFeature {
+    /// The body as ISO 10303-21 text, which the rebuild imports like any other import's text.
+    pub step: std::sync::Arc<str>,
 }
 
 /// An extrude, as the file states it.
@@ -413,6 +423,10 @@ pub enum F3dFeatureKind {
     Shell,
     Draft,
     Combine,
+    /// The body the design starts from, which it did not build: the file states it as a
+    /// `base_feature`, and that body is a history state of the file's body blob
+    /// ([`base_feature_of`]).
+    BaseFeature,
     /// A family with no neutral definition here yet: the file's own name for the operation
     /// (`hole`, `pattern`, ...), and for those `status` is [`F3dFeatureStatus::Unsupported`].
     Unsupported {
@@ -432,6 +446,7 @@ impl F3dFeatureKind {
             Self::Shell => "shell",
             Self::Draft => "draft",
             Self::Combine => "combine",
+            Self::BaseFeature => "base_feature",
             Self::Unsupported { name } => name,
         }
     }
@@ -536,6 +551,10 @@ pub fn f3d_timeline(bytes: &[u8], file: &str) -> Result<F3dTimeline, String> {
     };
     timeline.warnings.extend(sketch_warnings);
     timeline.warnings.extend(report.notes.iter().map(|note| format!("the codec noted: {note}")));
+    // A design that starts from a body it did not build needs that body's own history state, which
+    // the neutral model does not carry: the feature is read here, before the timeline is called
+    // decoded or not. A file with no such feature costs nothing: nothing is opened twice.
+    base_feature_of(&mut timeline, bytes, file);
     if !timeline.features.iter().any(|feature| feature.status == F3dFeatureStatus::Decoded) {
         timeline.warnings.push(format!("{file}: the design's history holds no feature this import can express"));
     }
@@ -762,6 +781,76 @@ fn features_of(model: &Model, sketches: &[F3dSketch]) -> Vec<F3dFeature> {
     // construction order, which the ordinal states.
     features.sort_by_key(|feature| feature.ordinal);
     features
+}
+
+/// The body a `base_feature` starts its design from, where the file still holds it, as that
+/// feature's definition: the body blob's older history state, restated as STEP text.
+///
+/// A design that starts from a body it did not build states that body as a `base_feature` with no
+/// construction recipe, and the neutral model then holds only the state the design ended in. So the
+/// body the feature starts from is read from the blob's own history
+/// ([`super::f3d_base_feature_state_bodies`]) and never taken to be the state the design ended in:
+/// the features after it would build on a body the file does not hold there. Where the history
+/// holds no such state, the feature keeps its unsupported status and the timeline says why.
+///
+/// Only a `base_feature` that is the first thing the design builds has a state before it to read;
+/// one anywhere else, and a file that states more than one, keep the reason they were classified
+/// with.
+fn base_feature_of(timeline: &mut F3dTimeline, bytes: &[u8], file: &str) {
+    let candidates: Vec<usize> = timeline
+        .features
+        .iter()
+        .enumerate()
+        .filter(|(_, feature)| matches!(feature.kind, F3dFeatureKind::BaseFeature) && matches!(feature.status, F3dFeatureStatus::Unsupported { .. }))
+        .map(|(position, _)| position)
+        .collect();
+    let [position] = candidates.as_slice() else { return };
+    let first_built = timeline.features.iter().position(|feature| !matches!(feature.kind, F3dFeatureKind::Sketch));
+    if first_built != Some(*position) {
+        return;
+    }
+    let name = timeline.features[*position].name.clone();
+    let bodies = match super::f3d_base_feature_state_bodies(bytes, file) {
+        Ok(Some(bodies)) => bodies,
+        Ok(None) => {
+            timeline.warnings.push(format!(
+                "{file}: {name}: the body this feature starts from is not a state of the file's body blob that this import reads — a blob the design selects, carrying a history of exactly two states of the same bodies — so the feature keeps no definition"
+            ));
+            return;
+        }
+        Err(why) => {
+            timeline.warnings.push(format!("{file}: {name}: {why}"));
+            return;
+        }
+    };
+    // The bodies as the STEP writer takes them: a body of a history state has no name of its own,
+    // which the writer states as `body <n>`.
+    let mut named: Vec<(&str, &super::brep::Body)> = Vec::with_capacity(bodies.len());
+    for converted in &bodies {
+        named.push(("", &converted.body));
+    }
+    // The title the writer states in the STEP header is the file's name, never the path it was
+    // read from: a design must not carry the reader's own directories.
+    let title = file.rsplit('/').next().unwrap_or(file);
+    let step = match super::step_out::bodies_to_step(&named, title) {
+        Ok((step, omitted)) => {
+            // The writer says what it left out — a face with no STEP surface, an edge with no exact
+            // curve. The rebuild's own check then refuses a base that is not the file's body; saying
+            // it here names the feature it belongs to.
+            timeline.warnings.extend(omitted.into_iter().map(|warning| format!("{file}: {name}: {warning}")));
+            step
+        }
+        Err(why) => {
+            timeline.warnings.push(format!(
+                "{file}: {name}: the body this feature starts from does not restate as STEP ({why}), so the feature keeps no definition"
+            ));
+            return;
+        }
+    };
+    let feature = &mut timeline.features[*position];
+    feature.kind = F3dFeatureKind::BaseFeature;
+    feature.status = F3dFeatureStatus::Decoded;
+    feature.definition = F3dFeatureDefinition::BaseFeature(F3dBaseFeature { step: step.into() });
 }
 
 /// What a feature builds, where this import has a neutral definition for its family.
@@ -1229,6 +1318,11 @@ fn classify(feature: &Feature, operation: &FeatureOperation) -> (F3dFeatureKind,
         F3dFeatureKind::Unsupported { name } => {
             F3dFeatureStatus::Unsupported { reason: format!("this import has no neutral definition for a {name} feature yet") }
         }
+        // The body a base feature starts from is a history state of the file's body blob, which
+        // only the import can read ([`base_feature_of`]): until it does, there is no definition.
+        F3dFeatureKind::BaseFeature => {
+            F3dFeatureStatus::Unsupported { reason: "the body it starts from is a history state of the file's body blob".to_string() }
+        }
         _ => F3dFeatureStatus::Decoded,
     };
     (kind, status)
@@ -1245,6 +1339,7 @@ fn kind_of(operation: &FeatureOperation) -> F3dFeatureKind {
         FeatureOperation::Shell { .. } => F3dFeatureKind::Shell,
         FeatureOperation::Draft { .. } => F3dFeatureKind::Draft,
         FeatureOperation::Combine { .. } => F3dFeatureKind::Combine,
+        FeatureOperation::BaseFeature { .. } => F3dFeatureKind::BaseFeature,
         other => F3dFeatureKind::Unsupported { name: family_of(other) },
     }
 }

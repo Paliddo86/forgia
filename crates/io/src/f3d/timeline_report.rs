@@ -21,7 +21,7 @@ pub struct F3dTimelineCounts {
     /// Features with nothing to build: suppressed, or a node of the design tree.
     pub dropped: usize,
     /// The features of each mappable family, counted by [`F3dFeatureKind`].
-    pub by_kind: [(&'static str, usize); 8],
+    pub by_kind: [(&'static str, usize); 9],
 }
 
 impl F3dTimelineCounts {
@@ -39,7 +39,17 @@ pub fn timeline_counts(timeline: &F3dTimeline) -> F3dTimelineCounts {
         decoded: 0,
         unsupported: 0,
         dropped: 0,
-        by_kind: [("sketch", 0), ("extrude", 0), ("revolve", 0), ("fillet", 0), ("chamfer", 0), ("shell", 0), ("draft", 0), ("combine", 0)],
+        by_kind: [
+            ("base_feature", 0),
+            ("sketch", 0),
+            ("extrude", 0),
+            ("revolve", 0),
+            ("fillet", 0),
+            ("chamfer", 0),
+            ("shell", 0),
+            ("draft", 0),
+            ("combine", 0),
+        ],
     };
     for feature in &timeline.features {
         match feature.status {

@@ -1445,6 +1445,60 @@ fn f3d_native_revolve() {
     assert!(native.bodies[0].closed);
 }
 
+/// A design that starts from a body it did not build — `base-feature.f3d`: `Lavorazione di base 1`
+/// states the body it starts from as a `base_feature` and the file's timeline then draws a sketch
+/// and extrudes it on top. The body at that feature is the body blob's **older** history state: the
+/// twenty-millimetre square slab of 4,000.000 mm³ in six faces, closed, from z zero to ten. The
+/// extrude on top of it is the file's own, and ends in the design's body of 3,748.673 mm³ in eight
+/// faces, closed.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_native_base_feature() {
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    // The variable names one file at a time, and the batch hands it the corpus: a file that starts
+    // from a body of its own is one this test says nothing about.
+    if !timeline.features.iter().any(|feature| matches!(feature.kind, F3dFeatureKind::BaseFeature)) {
+        println!("{path} holds no base_feature: this test reads base-feature.f3d");
+        return;
+    }
+    let reference = f3d_reference_bodies(&bytes, &path);
+    let reference = &reference[0];
+    println!("\n=== {path} ===");
+    print!("{}", timeline_report(&timeline, &path));
+    assert_eq!(timeline_counts(&timeline).of(F3dFeatureKind::BaseFeature), 1);
+    println!("file body: {:.4} mm³, {} faces, closed {}", reference.volume, reference.faces, reference.closed);
+    let native = crate::f3d_native_design(&timeline, std::slice::from_ref(reference)).expect("the history starts from the body the file starts from");
+    for feature in &native.features {
+        println!(
+            "  {} ({}) {}{:?}",
+            feature.name,
+            feature.kind,
+            match &feature.body {
+                Some(body) => format!("{:.4} mm³, {} faces, closed {}, ", body.volume, body.faces, body.closed),
+                None => String::new(),
+            },
+            feature.status
+        );
+    }
+    assert_eq!(native.features.len(), 3);
+    assert_eq!(native.features.iter().map(|feature| feature.kind.as_str()).collect::<Vec<_>>(), ["base_feature", "sketch", "extrude"]);
+    let base = native.features[0].body.as_ref().expect("the state the feature starts from is a body");
+    println!("base body: {base:?}");
+    assert!(rel(base.volume, 4000.0) < 1e-6, "{base:?}");
+    assert_eq!(base.faces, 6, "{base:?}");
+    assert!(base.closed, "{base:?}");
+    assert_eq!(base.bbox_min, [0.0, 0.0, 0.0], "{base:?}");
+    assert_eq!(base.bbox_max, [20.0, 20.0, 10.0], "{base:?}");
+    let end = &native.bodies[0];
+    println!("rebuilt body: {end:?}");
+    assert!(rel(end.volume, 3748.6726) < 1e-6, "{end:?}");
+    assert_eq!(end.faces, 8, "{end:?}");
+    assert!(end.closed, "{end:?}");
+    assert!(native.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)), "{:?}", native.features);
+}
+
 /// A file whose body map names more than one body: the history makes them all, and each body the map
 /// names is checked against the one body closest to it in volume — `multi-body.f3d`'s two bodies.
 #[test]

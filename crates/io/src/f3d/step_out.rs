@@ -48,9 +48,8 @@ use super::brep::{BSplineCurve, BSplineSurface, Body, Curve, P3, Surface, Transf
 /// The warnings are one line each: per edge that has no exact STEP curve, per face that is left
 /// out and why, and a summary per body that lost faces or could not be written at all.
 ///
-/// The bodies-only form of [`bodies_to_step_with_hidden`]: `f3d_to_step` writes through that one,
-/// since a body the design hides must arrive hidden.
-#[allow(dead_code)]
+/// The bodies-only form of [`bodies_to_step_with_hidden`], for a body the design states no hidden
+/// flag of: the base feature a design starts from. `f3d_to_step` writes through the hidden form.
 pub fn bodies_to_step(bodies: &[(&str, &Body)], title: &str) -> Result<(String, Vec<String>), String> {
     let hidden = vec![false; bodies.len()];
     bodies_to_step_with_hidden(bodies, &hidden, title)

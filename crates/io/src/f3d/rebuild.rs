@@ -414,6 +414,19 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                 };
                 add(doc, kind, &feature.name)?;
             }
+            F3dFeatureDefinition::BaseFeature(base) => {
+                // The body the design starts from is the file's own older history state, restated as
+                // STEP text: an import of that text, which the features after it build on.
+                let kind = FeatureKind::Import {
+                    file: "f3d base feature".to_string(),
+                    step: base.step.clone(),
+                    components: Vec::new(),
+                    skip: Vec::new(),
+                    records: None,
+                    body_index: None,
+                };
+                add(doc, kind, &feature.name)?;
+            }
             F3dFeatureDefinition::None => return Err(format!("{}: this import has no rebuild for {} yet", feature.name, feature.kind.as_str())),
         }
     }

@@ -212,21 +212,8 @@ pub fn f3d_bodies(bytes: &[u8], file: &str) -> Result<F3dBodies, String> {
 }
 
 /// The bodies one body blob contributes, with what was left out of them in `warnings`, and how
-/// many of the blob's bodies the design's body maps do not select.
-///
-/// A plain `.smb` blob holds the saved state of each body, one record each
-/// ([`convert::convert_file`]). A `.smbh` blob holds the bodies as the store
-/// kept them *and* the operations that changed them, so only the state the
-/// design ended in is a body of the design: the current state's bodies, which
-/// [`history_states::body_sets`] tells without converting every state whole.
-/// The bodies that only the older states hold are named in `warnings`, never
-/// imported silently.
-///
-/// `flags` is what the design says about the blob's bodies ([`design::BlobFlags`]): a body its body
-/// maps do not select is not a body of the design, and a body it took out of the design is not
-/// imported, whichever kind of blob holds it. The selection is applied to the state the history
-/// blob ended in, since that is the design's model; the removal and the light bulb apply after it,
-/// to the bodies the design selected.
+/// many of the blob's bodies the design's body maps do not select: the state the design ended in
+/// ([`blob_state_bodies`] asked for the newest state).
 fn blob_bodies(
     parsed: &asm::file::AsmFile,
     history: bool,
@@ -236,15 +223,50 @@ fn blob_bodies(
     flags: &design::BlobFlags,
     warnings: &mut Vec<String>,
 ) -> (Vec<ConvertedBody>, usize) {
+    blob_state_bodies(parsed, history, entry, file, options, flags, 0, warnings)
+}
+
+/// [`blob_bodies`] at one history state: the state the design ended in for `rank` zero, the state
+/// before it for one, and so on back.
+///
+/// A plain `.smb` blob holds the saved state of each body, one record each
+/// ([`convert::convert_file`]). A `.smbh` blob holds the bodies as the store
+/// kept them *and* the operations that changed them, so only the state the
+/// design ended in is a body of the design: the current state's bodies, which
+/// [`history_states::body_sets`] tells without converting every state whole.
+/// The bodies that only the older states hold are named in `warnings`, never
+/// imported silently. A blob without a history holds one state and no older one.
+///
+/// `flags` is what the design says about the blob's bodies ([`design::BlobFlags`]): a body its body
+/// maps do not select is not a body of the design, and a body it took out of the design is not
+/// imported, whichever kind of blob holds it. The selection is applied to the state asked for; the
+/// removal and the light bulb apply after it, to the bodies the design selected.
+fn blob_state_bodies(
+    parsed: &asm::file::AsmFile,
+    history: bool,
+    entry: &str,
+    file: &str,
+    options: &Options,
+    flags: &design::BlobFlags,
+    rank: usize,
+    warnings: &mut Vec<String>,
+) -> (Vec<ConvertedBody>, usize) {
     let records = convert::body_records(parsed);
     // Every body record of the blob, in save order: what a selection names and what a blob without
     // history holds.
     let all: Vec<usize> = records.iter().map(|(record, _)| *record).collect();
     if !history {
+        // The one state a blob without a history holds is the newest there is.
+        if rank > 0 {
+            return (Vec::new(), 0);
+        }
         return selected_bodies(parsed, options, flags, &all, None);
     }
     let history = match asm::history::History::parse(parsed) {
         Ok(Some(history)) => history,
+        // What the blob's own history did not give is a state of the newest one only.
+        Ok(None) if rank > 0 => return (Vec::new(), 0),
+        Err(_) if rank > 0 => return (Vec::new(), 0),
         Ok(None) => {
             warnings
                 .push(format!("{file}: {entry}: the blob is named as carrying a history but has none, so every body record it holds is imported"));
@@ -258,20 +280,33 @@ fn blob_bodies(
     // A history blob partitions on its top-level bodies; the bodies a state does not hold are its
     // older states' and are not imported.
     let top: Vec<usize> = records.iter().filter(|(_, top)| *top).map(|(record, _)| *record).collect();
-    let BodySets { bodies: distinct, newest_first, .. } = history_states::body_sets(parsed, &history, &top, options, None);
-    let Some((_, newest)) = newest_first.first() else {
+    let BodySets { bodies: distinct, newest_first, ops, .. } = history_states::body_sets(parsed, &history, &top, options, None);
+    let Some((_, newest)) = newest_first.get(rank) else {
         return (Vec::new(), 0);
     };
-    let older_only = distinct.len().saturating_sub(newest.len());
+    // (Only the design's own state loses bodies to the ones before it.)
+    let older_only = if rank == 0 { distinct.len().saturating_sub(newest.len()) } else { 0 };
     if older_only > 0 {
         warnings.push(format!(
             "{file}: {entry}: {older_only} body(s) hold only this blob's older history states and are not imported; only the state the design ended in is"
         ));
     }
-    // The state the design ended in, and no other: the selection and the design's removal apply to
-    // it, not to the states before it.
+    // The state's own index into the history: the newest state is the first, and an older one is
+    // the operation whose bodies it is. The state's rank among the distinct sets is not that index,
+    // because a state whose bodies repeat the state after it's is no set of its own; and a state
+    // whose operation the history does not number has no view to read.
+    let k = if rank == 0 {
+        0
+    } else {
+        let Some(k) = ops.iter().position(|(_, set)| *set == rank) else {
+            return (Vec::new(), 0);
+        };
+        k
+    };
+    // The state asked for, and no other: the selection and the design's removal apply to it, not to
+    // the states before or after it.
     let state: Vec<usize> = newest.iter().filter_map(|&d| distinct.get(d)).map(|at| at.record).collect();
-    let view = history.view(0);
+    let view = history.view(k);
     selected_bodies(parsed, options, flags, &state, Some(&view))
 }
 
@@ -296,6 +331,89 @@ fn selected_bodies(
         .map(|record| convert::convert_body_at(parsed, record, options, view))
         .collect();
     (bodies, unselected)
+}
+
+/// The bodies the design's one history blob held at the `base_feature` its timeline starts from.
+///
+/// A design that starts from a body it did not build states that body as a `base_feature` with no
+/// construction recipe, and the neutral model then holds only the state the design ended in. The
+/// body the feature starts from is the blob's **older** history state, which is read here
+/// ([`blob_state_bodies`] asked for the state before the newest). This opens the file a second time
+/// and walks the blob's history again; only a file whose timeline starts from a base feature pays
+/// for it, and the read is capped like every other.
+///
+/// `Ok(None)` where the file is not that shape, because nothing here guesses: not one body blob
+/// among those the design's body maps select, and it carrying a history; not exactly two states of
+/// the same bodies (two and no more, so the state before the design's own is the one the feature
+/// made); every body the design took out; a body with no geometry. A doubt is never an error and
+/// never a truncated import: the caller leaves the feature unsupported and says which of these it
+/// found no. A file past a cap is named with the count and the feature keeps no definition: nothing
+/// is truncated.
+///
+/// The bodies are the state's own and carry no hidden flag: the feature's STEP text writes them
+/// visible.
+pub(crate) fn f3d_base_feature_state_bodies(bytes: &[u8], file: &str) -> Result<Option<Vec<ConvertedBody>>, String> {
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(format!("the file is larger than the {} MiB we read", MAX_BYTES / (1024 * 1024)));
+    }
+    let doc = container::open(bytes).map_err(|e| format!("this is not a readable Fusion 360 file: {e}"))?;
+    let mut visibility = design::read(&doc, file);
+    let model = visibility.model().clone();
+    let options = Options::default();
+    // One blob the design's body maps select, and it carries the history the body is a state of.
+    let selected: Vec<container::BodyBlob<'_>> = doc.body_blobs().filter(|blob| model.selects(blob.entry)).collect();
+    let [blob] = selected.as_slice() else { return Ok(None) };
+    if !blob.history {
+        return Ok(None);
+    }
+    let parsed = asm::file::AsmFile::parse(blob.bytes).map_err(|e| format!("{file}: {}: the body data is not readable ({e})", blob.entry))?;
+    let Some(history) = asm::history::History::parse(&parsed).map_err(|e| format!("{file}: {}: the history is not readable ({e})", blob.entry))?
+    else {
+        return Ok(None);
+    };
+    let records = convert::body_records(&parsed);
+    let top: Vec<usize> = records.iter().filter(|(_, top)| *top).map(|(record, _)| *record).collect();
+    let sets = history_states::body_sets(&parsed, &history, &top, &options, None);
+    // The body records each of the blob's states holds, in a form two states compare by: the same
+    // bodies in the same number is what makes the older state the one the feature started from.
+    fn state_records(sets: &BodySets, state: &[usize]) -> Vec<usize> {
+        let mut records: Vec<usize> = state.iter().filter_map(|&distinct| sets.bodies.get(distinct)).map(|at| at.record).collect();
+        records.sort_unstable();
+        records
+    }
+    // The two states that hold bodies are the newest and the one before it; every state older
+    // than the one the feature closed holds none. (An empty state in between is a body taken
+    // away and made again, which is not the state this feature started from.)
+    let [(_, newest), (_, older), rest @ ..] = sets.newest_first.as_slice() else { return Ok(None) };
+    if newest.is_empty() || older.is_empty() || rest.iter().any(|(_, bodies)| !bodies.is_empty()) {
+        return Ok(None);
+    }
+    let (newest, older) = (state_records(&sets, newest), state_records(&sets, older));
+    if newest != older {
+        return Ok(None);
+    }
+    let most = solidcraft_kernel::IMPORT_MAX_BODIES;
+    if newest.len() > most {
+        return Err(format!("{file}: {}: the state holds {} bodies, and an import reads at most {most}", blob.entry, newest.len()));
+    }
+    let flags = visibility.for_blob(blob.entry, &parsed);
+    // A state read for its bodies says nothing the newest state's warnings did not: the call takes
+    // none, and the reasons this feature keeps no definition are the ones above.
+    let (bodies, unselected) = blob_state_bodies(&parsed, blob.history, blob.entry, file, &options, &flags, 1, &mut Vec::new());
+    // A body of the state the design's own body map does not name: the state is not the one the
+    // feature captured, and a subset of it is not a body to build a history on.
+    if unselected > 0 {
+        return Ok(None);
+    }
+    // Every body of the state taken out of the design, or a body with no geometry at all: the state
+    // is not a body to build a history on.
+    if bodies.is_empty() {
+        return Ok(None);
+    }
+    if bodies.iter().any(|converted| converted.body.face_count() == 0) {
+        return Ok(None);
+    }
+    Ok(Some(bodies))
 }
 
 /// The file restated as STEP text our reader accepts, with what was left out.
