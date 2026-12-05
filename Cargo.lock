@@ -772,8 +772,6 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-f3d"
 version = "0.6.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c72413e30dfbc5046463b8795dffab65d82c99da9f571c0f16ce6c011c62f403"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-container",

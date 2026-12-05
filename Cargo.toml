@@ -355,6 +355,9 @@ opt-level = 3
 
 # Vendored crates with SolidCraft fixes (see vendor/README.md and ATTRIBUTION.md).
 [patch.crates-io]
+# cadmpeg-codec-f3d 0.6.12, vendored so SolidCraft can carry its own changes (vendor/README.md).
+cadmpeg-codec-f3d = { path = "vendor/cadmpeg/cadmpeg-codec-f3d" }
+
 # egui 0.37.0, vendored with `git subtree` so SolidCraft can carry its own changes (vendor/README.md).
 # egui-wgpu keeps OpenGL pipelines, resolve textures and CAD callbacks at the same safe sample count.
 ecolor = { path = "vendor/egui/crates/ecolor" }

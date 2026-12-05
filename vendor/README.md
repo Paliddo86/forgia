@@ -302,3 +302,29 @@ SolidCraft changes:
 `[patch]`: `solidcraft-kernel` depends on it by path, only with the feature, and no build we ship
 turns that on. OCCT is downloaded and built into the module at build time and is never stored here;
 the licence terms are in `vendor/occt-capi/README.md`.
+
+## cadmpeg 0.6.12 (Apache-2.0, https://github.com/cadmpeg/cadmpeg)
+
+`vendor/cadmpeg/cadmpeg-codec-f3d` is `cadmpeg-codec-f3d` 0.6.12 exactly as crates.io publishes it
+(sha256 `c72413e30dfbc5046463b8795dffab65d82c99da9f571c0f16ce6c011c62f403`), copied whole and
+unchanged: 932 Rust sources among 958 files, 21 MB, beside the crate's own `Cargo.toml`,
+`Cargo.toml.orig`, `README.md` and `Cargo.lock`. It keeps its own licence and README; SolidCraft's
+checks do not apply to it, since the workspace excludes `vendor/`.
+
+SolidCraft's `.f3d` import reads through the `f3d` feature of `cadmpeg-registry`, so this codec is a
+transitive dependency: the workspace patches it to this copy in `[patch.crates-io]` (`Cargo.toml`),
+which is the only way to change a crate SolidCraft does not depend on by name. Nothing of it is
+reorganised; the patched copy is what the lock resolves, with no `source` or `checksum` for it.
+
+SolidCraft changes: **every changed line carries a trailing `// SolidCraft: <why it is there>`
+comment**, so that a re-copy of a newer release meets nothing but them. They stay a few dozen lines
+in one file; a change that would need `cadmpeg-ir` is a decision of its own, not a vendor edit. The
+copy is unmodified today.
+
+Re-copying a release:
+
+```sh
+rm -rf vendor/cadmpeg/cadmpeg-codec-f3d
+cp -R ~/.cargo/registry/src/index.crates.io-*/cadmpeg-codec-f3d-<version> vendor/cadmpeg/cadmpeg-codec-f3d
+git diff -- vendor/cadmpeg   # empty: the changes above have to be carried over by hand
+```
