@@ -1687,16 +1687,17 @@ fn f3d_gadget_reads_a_zstandard_archive() {
     assert!(bodies.iter().all(|body| body.closed), "every body is closed: {:?}", bodies.iter().map(|b| (b.volume, b.closed)).collect::<Vec<_>>());
 }
 
-/// The hole of `battuta_pomello_carmelo.f3d` states the points it starts from, its bore and its
-/// drill point, but not how far it goes: the file's own extent is one this codec does not admit, so
-/// the rebuild refuses the hole by name and the file opens as the body its own body map selects —
-/// 1,241.963 mm³ in eight faces.
+/// The hole of `battuta_pomello_carmelo.f3d` states a through-all extent — the file's
+/// `extent_control = 1` — beside a nominal `HoleDepth`, which is what a through-all hole states. The
+/// rebuild drills it, and refuses the bore it cuts — 1,287.41 mm³ in five faces — against the file's
+/// own body, 1,241.963 mm³ in eight, because the file's thread is modelled in that body's geometry
+/// with no thread parameters in the neutral model. The refusal is the shape, not a missing rebuild.
 ///
 /// The variable names one file at a time, and the batch hands it the corpus: a file whose history
 /// holds no hole is one this test says nothing about.
 #[test]
 #[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
-fn f3d_native_a_hole_whose_extent_is_unresolved_stops_the_rebuild() {
+fn f3d_native_a_hole_runs_through_all_and_the_thread_it_lacks_is_refused() {
     let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
     let bytes = std::fs::read(&path).expect("the file reads");
     let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
@@ -1712,13 +1713,23 @@ fn f3d_native_a_hole_whose_extent_is_unresolved_stops_the_rebuild() {
     assert!(rel(file.volume, 1241.963089) < 1e-4, "the file's body is the one measured for it: {file:?}");
     assert_eq!(file.faces, 8, "{file:?}");
     assert!(file.closed, "{file:?}");
-    let refusal = crate::f3d_native_design(&timeline, &reference).expect_err("a hole whose extent is unresolved is not rebuilt");
+    let refusal = crate::f3d_native_design(&timeline, &reference).expect_err("the bore it cuts is not the file's threaded body");
     print!("{}", refusal.report());
-    let hole = refusal.features.iter().find(|feature| feature.kind == "hole").expect("the history names the hole it did not build");
+    // The hole builds: no feature is left unbuilt, so what the refusal states is the body's shape.
+    assert!(
+        refusal.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)),
+        "every feature builds: {}",
+        refusal.report()
+    );
+    let hole = refusal.features.iter().find(|feature| feature.kind == "hole").expect("the history names the hole it built");
     assert_eq!(hole.name, "Foratura 1", "{}", hole.name);
-    assert!(matches!(hole.status, crate::F3dRebuiltStatus::NotBuilt { .. }), "{:?}", hole.status);
-    // The feature that stopped the history carries the reason it stopped at; the ones after it only
-    // say the history stopped before them.
-    let refused = format!("{}: its extent is unresolved", hole.name);
-    assert!(refusal.reasons.iter().any(|reason| reason == &refused), "{:?}", refusal.reasons);
+    let body = hole.body.as_ref().expect("a hole that builds leaves the body it drilled");
+    println!("rebuilt body: {:.3} mm³, {} faces, closed {}", body.volume, body.faces, body.closed);
+    assert!(rel(body.volume, 1287.41) < 1e-4, "the drilled body is the one measured for it: {body:?}");
+    assert_eq!(body.faces, 5, "{body:?}");
+    assert!(body.closed, "{body:?}");
+    let reason = refusal.reasons.join("; ");
+    assert!(reason.contains("against the file's 1241.963"), "{reason}");
+    assert!(reason.contains("its centre of mass is"), "{reason}");
+    assert!(reason.contains("it has 5 face(s) against the file's 8"), "{reason}");
 }

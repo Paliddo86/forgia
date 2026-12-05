@@ -7882,6 +7882,15 @@ fn hole_termination(
         {
             Some(LinearTermination::ThroughAll {})
         }
+        // SolidCraft: extent_control = 1 is the file saying the hole runs through the part, and such
+        // a hole states a nominal HoleDepth without saving a non-distance depth: neither is a blind
+        // declaration, which extent_control = 0 is (matched above).
+        Some(1)
+            if extent.saved_non_distance_depth.is_none()
+                && hole_start_faces_only(scope, face_operands)? =>
+        {
+            Some(LinearTermination::ThroughAll {})
+        }
         _ => None,
     }
 }
