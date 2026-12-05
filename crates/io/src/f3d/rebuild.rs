@@ -550,7 +550,7 @@ fn swept_of(
         .find(|candidate| candidate.id == sketch)
         .ok_or_else(|| format!("{feature} sweeps a sketch the decode did not read"))?;
     let ids = curve_ids.get(sketch).ok_or_else(|| format!("{feature} sweeps a sketch with no curves"))?;
-    let profiles = profiles_of(profile, source, ids).map_err(|reason| format!("{feature}: {reason}"))?;
+    let profiles = profiles_of(profile, source, ids, sketch_regions.get(sketch)).map_err(|reason| format!("{feature}: {reason}"))?;
     if !matches!(profiles, ProfileSel::All) {
         return Ok((id, profiles));
     }
@@ -575,6 +575,9 @@ fn named_body(doc: &mut Document, id: u64, operation: F3dOperation, body: &str) 
 struct Regions {
     /// The outer loop of each region, by the sketch's own curve names.
     loops: Vec<Vec<String>>,
+    /// The holes each region states, by the sketch's own curve names: one list per loop, in the
+    /// same order, each hole's curves as the region finder read them.
+    holes: Vec<Vec<Vec<String>>>,
     /// How many regions were folds and are not loops.
     folds: usize,
     /// What the sketch's regions came to, for the report.
@@ -582,6 +585,12 @@ struct Regions {
 }
 
 impl Regions {
+    /// `true` when the finder read `inner` as one of the holes of the region `outer` bounds: the
+    /// file states that region once, so the inner chain is its bore and not a profile of its own.
+    fn states_region(&self, outer: &[String], inner: &[String]) -> bool {
+        self.loops.iter().zip(&self.holes).any(|(region, holes)| same_curves(region, outer) && holes.iter().any(|hole| same_curves(hole, inner)))
+    }
+
     /// The regions as the profile an extrude sweeps: [`ProfileSel::Curves`], or the reason there is
     /// nothing left to sweep. A sketch that draws regions that are not folds keeps [`ProfileSel::All`]
     /// (its own region list), so nothing changes for a sketch this import reads as drawn.
@@ -606,10 +615,12 @@ fn regions_of(built: &Sketch, repaired: bool) -> Regions {
     let found = solidcraft_sketch::find_profiles(built);
     if repaired {
         let loops: Vec<Vec<String>> = found.iter().map(|profile| profile.outer_curves.clone()).collect();
+        let holes: Vec<Vec<Vec<String>>> = found.iter().map(|profile| profile.hole_curves.clone()).collect();
         let notes = vec![format!("{} region(s) read, the profile was closed by marking a duplicate curve construction", found.len())];
-        return Regions { loops, folds: 0, notes };
+        return Regions { loops, holes, folds: 0, notes };
     }
     let mut loops = Vec::new();
+    let mut holes = Vec::new();
     let mut folds = 0;
     for profile in &found {
         if repeats_a_curve(&profile.outer_curves) || profile.hole_curves.iter().any(|hole| repeats_a_curve(hole)) {
@@ -617,13 +628,27 @@ fn regions_of(built: &Sketch, repaired: bool) -> Regions {
             continue;
         }
         loops.push(profile.outer_curves.clone());
+        holes.push(profile.hole_curves.clone());
     }
     let notes = if folds == 0 {
         Vec::new()
     } else {
         vec![format!("{} region(s) read, {folds} of them folds of one curve, {} kept", found.len(), loops.len())]
     };
-    Regions { loops, folds, notes }
+    Regions { loops, holes, folds, notes }
+}
+
+/// `true` when two loops name the same curves, in any order: the file's chain and the finder's
+/// loop are the same region when they run through the same curves.
+fn same_curves(a: &[String], b: &[String]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut a = a.to_vec();
+    let mut b = b.to_vec();
+    a.sort();
+    b.sort();
+    a == b
 }
 
 /// `true` when a loop names one curve more than once: the region finder folded a curve over its
@@ -717,10 +742,16 @@ fn extent_of(extrude: &F3dExtrude, distance: Option<(&str, f64)>) -> Extent {
 /// finds that region and its holes on every evaluation. A sketch with one chain draws one region:
 /// everything it draws is the same thing the file means.
 ///
+/// A file may name two chains that are not two regions: the region finder already reads one as the
+/// other's hole, so the file states that region once, with the inner chain cutting its bore rather
+/// than adding a second solid on top. The finder's own reading decides ([`Regions::states_region`]),
+/// so only a chain it lists as a hole of another chosen region is dropped; two chains that do not
+/// nest still state two profiles.
+///
 /// A selection the file states as boundaries already names curves, so it is swept by exactly those
 /// and is not restated by position at all: a sketch that draws one chain is swept by the curves it
 /// was picked by, not as whatever the sketch draws whole.
-fn profiles_of(profile: &F3dProfileSel, source: &F3dSketch, ids: &HashMap<String, String>) -> Result<ProfileSel, String> {
+fn profiles_of(profile: &F3dProfileSel, source: &F3dSketch, ids: &HashMap<String, String>, regions: Option<&Regions>) -> Result<ProfileSel, String> {
     let chosen: Vec<&F3dLoop> = match profile {
         F3dProfileSel::Unresolved { reason } => return Err(format!("its profiles are not stated as profile positions: {reason}")),
         F3dProfileSel::Curves { loops, sides } => return curves_of(loops, sides, ids),
@@ -746,7 +777,23 @@ fn profiles_of(profile: &F3dProfileSel, source: &F3dSketch, ids: &HashMap<String
         }
         loops.push(loop_ids);
     }
+    if let Some(regions) = regions {
+        loops = regions_without_holes(loops, regions);
+    }
     Ok(ProfileSel::Curves { loops, sides: Vec::new() })
+}
+
+/// The chosen loops less the ones the region finder reads as a hole of another chosen region: one
+/// chain inside another states that region's bore, not a profile to sweep on top of it.
+fn regions_without_holes(loops: Vec<Vec<String>>, regions: &Regions) -> Vec<Vec<String>> {
+    let mut kept = Vec::with_capacity(loops.len());
+    for (index, loop_ids) in loops.iter().enumerate() {
+        let hole = loops.iter().enumerate().any(|(other, outer)| other != index && regions.states_region(outer, loop_ids));
+        if !hole {
+            kept.push(loop_ids.clone());
+        }
+    }
+    kept
 }
 
 /// A selection the file states as boundaries, as the profiles those curves bound: each sketch
@@ -803,7 +850,7 @@ fn outlines(source: &F3dSketch) -> Vec<&F3dLoop> {
 }
 
 /// A chain as the polygon its curves run around, sampled: enough points to say what lies inside it.
-fn polygon_of(chain: &F3dLoop, geometry: &HashMap<&str, &F3dCurveGeometry>) -> Vec<Vec2> {
+pub(super) fn polygon_of(chain: &F3dLoop, geometry: &HashMap<&str, &F3dCurveGeometry>) -> Vec<Vec2> {
     chain.curves.iter().filter_map(|used| geometry.get(used.curve.as_str())).flat_map(|geometry| samples_of(geometry)).collect()
 }
 
@@ -834,7 +881,7 @@ fn samples_of(geometry: &F3dCurveGeometry) -> Vec<Vec2> {
 }
 
 /// `true` when most of `inner`'s points lie inside `outer`: the chain `inner` bounds a hole.
-fn contains(outer: &[Vec2], inner: &[Vec2]) -> bool {
+pub(super) fn contains(outer: &[Vec2], inner: &[Vec2]) -> bool {
     if outer.len() < 3 || inner.is_empty() {
         return false;
     }
@@ -1248,4 +1295,78 @@ fn chains_close(source: &F3dSketch, sets: &HashMap<(String, bool), (String, bool
         }
     }
     ends_per_point.values().all(|ends| *ends == 2)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::f3d::timeline::F3dLoopCurve;
+
+    /// One chain of the file's own profile list, as the curves it runs through.
+    fn chain(curves: &[&str]) -> F3dLoop {
+        F3dLoop { curves: curves.iter().map(|curve| F3dLoopCurve { curve: (*curve).to_string(), reversed: false }).collect() }
+    }
+
+    /// A chain's curves, by the sketch's own names.
+    fn names(chain: &F3dLoop) -> Vec<String> {
+        chain.curves.iter().map(|used| used.curve.clone()).collect()
+    }
+
+    /// A sketch that states `chains` as its profile list, with the rebuild naming each curve after
+    /// itself.
+    fn sketch_with(chains: &[F3dLoop]) -> (F3dSketch, HashMap<String, String>) {
+        let ids = chains.iter().flat_map(|chain| chain.curves.iter()).map(|used| (used.curve.clone(), used.curve.clone())).collect();
+        let sketch = F3dSketch {
+            id: "synthetic:test:sketch#nested".to_string(),
+            name: "Sketch 1".to_string(),
+            plane: None,
+            curves: Vec::new(),
+            profiles: chains.to_vec(),
+            constraints: Vec::new(),
+            profile_count: chains.len(),
+        };
+        (sketch, ids)
+    }
+
+    /// Two chains the file names, one the region finder's hole of the other, state one region: the
+    /// outer profile, whose holes the finder supplies.
+    #[test]
+    fn a_chain_the_region_finder_reads_as_a_hole_is_not_a_second_profile() {
+        let outer = chain(&["c1", "c2", "c3", "c4"]);
+        let hole = chain(&["c5", "c6", "c7", "c8"]);
+        let (sketch, ids) = sketch_with(&[outer.clone(), hole.clone()]);
+        let regions = Regions { loops: vec![names(&outer)], holes: vec![vec![names(&hole)]], folds: 0, notes: Vec::new() };
+
+        let selection = profiles_of(&F3dProfileSel::Indices(vec![0, 1]), &sketch, &ids, Some(&regions)).expect("nested chains state one region");
+
+        assert_eq!(selection, ProfileSel::Curves { loops: vec![names(&outer)], sides: Vec::new() });
+    }
+
+    /// Two chains that are not one inside the other state two profiles.
+    #[test]
+    fn two_chains_that_do_not_nest_state_two_profiles() {
+        let first = chain(&["c1", "c2", "c3", "c4"]);
+        let second = chain(&["c5", "c6", "c7", "c8"]);
+        let (sketch, ids) = sketch_with(&[first.clone(), second.clone()]);
+        let regions = Regions { loops: vec![names(&first), names(&second)], holes: vec![Vec::new(), Vec::new()], folds: 0, notes: Vec::new() };
+
+        let selection = profiles_of(&F3dProfileSel::Indices(vec![0, 1]), &sketch, &ids, Some(&regions)).expect("disjoint chains state two profiles");
+
+        assert_eq!(selection, ProfileSel::Curves { loops: vec![names(&first), names(&second)], sides: Vec::new() });
+    }
+
+    /// One chain states one region, with whatever holes the finder reads inside it.
+    #[test]
+    fn one_chain_states_one_region_with_its_holes() {
+        let outer = chain(&["c1", "c2", "c3", "c4"]);
+        let inside = chain(&["c5", "c6", "c7", "c8"]);
+        let (sketch, ids) = sketch_with(&[outer.clone(), inside.clone()]);
+        let regions = Regions { loops: vec![names(&outer)], holes: vec![vec![names(&inside)]], folds: 0, notes: Vec::new() };
+
+        let selection = profiles_of(&F3dProfileSel::Indices(vec![0]), &sketch, &ids, Some(&regions)).expect("one chain states one region");
+
+        assert_eq!(selection, ProfileSel::Curves { loops: vec![names(&outer)], sides: Vec::new() });
+    }
 }

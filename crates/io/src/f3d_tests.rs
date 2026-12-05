@@ -15,8 +15,8 @@ use super::brep::{Body, Surface};
 use super::design::appearance::MapKind;
 use super::design::writer::DesignWriter;
 use super::timeline::{
-    F3dCurveKind, F3dFeatureDefinition, F3dFeatureKind, F3dFeatureStatus, F3dHolePoints, MAX_CONSTRAINTS, MAX_CURVES, MAX_FEATURES, MAX_PARAMETERS,
-    MAX_SKETCHES, f3d_timeline, over_limit,
+    F3dCurveGeometry, F3dCurveKind, F3dFeatureDefinition, F3dFeatureKind, F3dFeatureStatus, F3dHolePoints, F3dProfileSel, F3dSketch, MAX_CONSTRAINTS,
+    MAX_CURVES, MAX_FEATURES, MAX_PARAMETERS, MAX_SKETCHES, f3d_timeline, over_limit,
 };
 use super::timeline_report::{timeline_counts, timeline_report};
 use super::{f3d_bodies, f3d_to_step, is_f3d_path};
@@ -1768,5 +1768,58 @@ fn f3d_a_hole_placed_on_a_point_of_a_face_drills_there() {
     println!("rebuilt body: {:.3} mm³, {} faces, closed {}", body.volume, body.faces, body.closed);
     assert!(rel(body.volume, 7813.365) <= 1e-5, "the drilled body is the one measured for it: {body:?}");
     assert_eq!(body.faces, 8, "{body:?}");
+    assert!(body.closed, "{body:?}");
+}
+
+/// Whether the chains an extrude names sit one inside the other, as the rebuild's own polygon
+/// reading tells it: the guard for a file whose two selected chains are one region and its hole.
+fn two_chains_nest(source: &F3dSketch, indices: &[u32]) -> bool {
+    let geometry: std::collections::HashMap<&str, &F3dCurveGeometry> =
+        source.curves.iter().filter_map(|curve| Some((curve.id.as_str(), curve.geometry.as_ref()?))).collect();
+    let (Some(first), Some(second)) = (source.profiles.get(indices[0] as usize), source.profiles.get(indices[1] as usize)) else {
+        return false;
+    };
+    let (first, second) = (super::rebuild::polygon_of(first, &geometry), super::rebuild::polygon_of(second, &geometry));
+    super::rebuild::contains(&first, &second) || super::rebuild::contains(&second, &first)
+}
+
+/// `text-small-first-sketch.f3d` states one extrude over two chains that are one region and its hole,
+/// and our region finder reads them so: the rebuild states that region once, and the inner chain
+/// cuts the bore instead of adding a second solid on top. The history rebuilds into its own body,
+/// 8738.050 mm³ in 21 faces, closed.
+///
+/// The variable names one file at a time, and the batch hands it the corpus: a file with no extrude
+/// selecting two nested chains is one this test says nothing about.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_native_a_selected_hole_cuts_its_region_instead_of_adding_a_body() {
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    let nested = timeline.features.iter().any(|feature| {
+        let F3dFeatureDefinition::Extrude(extrude) = &feature.definition else { return false };
+        let F3dProfileSel::Indices(indices) = &extrude.profile else { return false };
+        let Some(source) = timeline.sketches.iter().find(|sketch| sketch.id == extrude.sketch) else { return false };
+        indices.len() == 2 && two_chains_nest(source, indices)
+    });
+    if !nested {
+        println!("{path} selects no two nested chains: this test reads text-small-first-sketch.f3d");
+        return;
+    }
+    println!("\n=== {path} ===");
+    let reference = f3d_reference_bodies(&bytes, &path);
+    let file = &reference[0];
+    println!("file body: {:.3} mm³, {} faces, closed {}", file.volume, file.faces, file.closed);
+    let native = crate::f3d_native_design(&timeline, &reference).expect("a region and its selected hole rebuild as one body");
+    assert!(
+        native.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)),
+        "every feature builds: {:?}",
+        native.features.iter().map(|feature| (&feature.name, &feature.status)).collect::<Vec<_>>()
+    );
+    assert_eq!(native.bodies.len(), 1, "the history ends in one body: {:?}", native.bodies);
+    let body = &native.bodies[0];
+    println!("rebuilt body: {:.3} mm³, {} faces, closed {}", body.volume, body.faces, body.closed);
+    assert!(rel(body.volume, 8738.050) <= 1e-5, "the ring is the body the file measures: {body:?}");
+    assert_eq!(body.faces, 21, "{body:?}");
     assert!(body.closed, "{body:?}");
 }
