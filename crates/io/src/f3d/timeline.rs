@@ -379,6 +379,9 @@ pub struct F3dHole {
 pub enum F3dHolePoints {
     /// The entities that generate it, by [`F3dCurve::id`]: the sketch's points it drills at.
     Points(Vec<String>),
+    /// No sketch: the file places the hole on a point of a face, and its
+    /// [`F3dHole::placement`] is where it starts.
+    AtPlacement,
     /// A selection this import cannot restate as points: why.
     Unresolved { reason: String },
 }
@@ -1003,10 +1006,35 @@ struct HoleStated<'a> {
 /// Each part that is not restated carries its own reason, so a rebuild can name what stopped it.
 fn hole_of(stated: HoleStated<'_>) -> F3dHole {
     let sketch = stated.profile.and_then(planar_sketch).map_or_else(String::new, |sketch| sketch.as_str().to_string());
+    let placement = match stated.placements {
+        Some([HolePlacement::Directed { position, direction }]) => {
+            let (at, vector) = (position.get(), direction.get());
+            let length = vector.dot(vector).sqrt();
+            if !(length > 0.0) {
+                F3dHolePlacement::Unresolved { reason: "its drilling direction has no length".to_string() }
+            } else {
+                let unit = [vector.x / length, vector.y / length, vector.z / length];
+                match stated.direction {
+                    Some(stated) if !agrees(unit, stated) => {
+                        F3dHolePlacement::Unresolved { reason: "its drilling direction is not the one its placement states".to_string() }
+                    }
+                    _ => F3dHolePlacement::Directed { position: [at.x, at.y, at.z], direction: unit },
+                }
+            }
+        }
+        Some([HolePlacement::Axis { .. }]) => {
+            F3dHolePlacement::Unresolved { reason: "it is placed on an axis read from the bodies, not on a directed placement".to_string() }
+        }
+        Some(placements) => F3dHolePlacement::Unresolved { reason: format!("it states {} placements", placements.len()) },
+        None => F3dHolePlacement::Unresolved { reason: "it states no placement".to_string() },
+    };
     let points = match (stated.profile_filter, stated.profile) {
         (Some(HoleProfileFilter::Points), Some(PlanarProfileRef::SketchEntities { entities, .. })) => {
             F3dHolePoints::Points(entities.as_slice().iter().map(|entity| entity.as_str().to_string()).collect())
         }
+        // A hole the file places on a point of a face states no sketch and no profile to filter: its
+        // position and direction are the directed placement's own.
+        (None, None) if matches!(placement, F3dHolePlacement::Directed { .. }) => F3dHolePoints::AtPlacement,
         (filter, profile) => F3dHolePoints::Unresolved {
             reason: format!(
                 "its locations are taken from {} of {}, not from the points of a sketch's entities",
@@ -1057,28 +1085,6 @@ fn hole_of(stated: HoleStated<'_>) -> F3dHole {
         }
         (_, Some(HoleBottom::Flat)) => F3dHoleKind::Unresolved { reason: "its blind end is flat".to_string() },
         (_, None) => kind,
-    };
-    let placement = match stated.placements {
-        Some([HolePlacement::Directed { position, direction }]) => {
-            let (at, vector) = (position.get(), direction.get());
-            let length = vector.dot(vector).sqrt();
-            if !(length > 0.0) {
-                F3dHolePlacement::Unresolved { reason: "its drilling direction has no length".to_string() }
-            } else {
-                let unit = [vector.x / length, vector.y / length, vector.z / length];
-                match stated.direction {
-                    Some(stated) if !agrees(unit, stated) => {
-                        F3dHolePlacement::Unresolved { reason: "its drilling direction is not the one its placement states".to_string() }
-                    }
-                    _ => F3dHolePlacement::Directed { position: [at.x, at.y, at.z], direction: unit },
-                }
-            }
-        }
-        Some([HolePlacement::Axis { .. }]) => {
-            F3dHolePlacement::Unresolved { reason: "it is placed on an axis read from the bodies, not on a directed placement".to_string() }
-        }
-        Some(placements) => F3dHolePlacement::Unresolved { reason: format!("it states {} placements", placements.len()) },
-        None => F3dHolePlacement::Unresolved { reason: "it states no placement".to_string() },
     };
     let thread = match stated.shape.construction() {
         HoleConstruction::Form { specification: None, .. } => F3dThreadSel::None,
@@ -1674,7 +1680,7 @@ mod tests {
     use cadmpeg_ir::features::{FeatureDirection3, FinitePoint3, RevolutionAxis, SelectionMembers, SketchProfileRegions};
     use cadmpeg_ir::geometry::DirectedParameterRange;
     use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle};
+    use cadmpeg_ir::scalar::{FiniteReal, NonZeroLength, PositiveAngle};
     use cadmpeg_ir::sketches::SketchEntityId;
 
     /// A revolve about the model's `Z` axis, turning `angle` radians from its sketch.
@@ -1892,6 +1898,61 @@ mod tests {
         let F3dHolePlacement::Unresolved { reason } = &hole.placement else { panic!("a hole with no placement states no position") };
         assert!(reason.contains("no placement"), "{reason}");
         assert_eq!(hole.kind, F3dHoleKind::Simple, "the rest of the hole is still restated");
+    }
+
+    /// A hole the file places on a point of a face states no sketch and no profile filter: its
+    /// points are the placement's own, so the hole drills where the file put it.
+    #[test]
+    fn a_hole_placed_on_a_point_of_a_face_drills_at_its_placement() {
+        let shape = HoleShape::new(HoleConstruction::form(HoleKind::Simple), None, Some(PositiveLength::new(6.0).expect("a diameter")))
+            .expect("a plain hole");
+        let placement = HolePlacement::Directed {
+            position: FinitePoint3::from_coordinates(
+                FiniteReal::new(20.0).expect("a coordinate"),
+                FiniteReal::new(-10.0).expect("a coordinate"),
+                FiniteReal::new(10.0).expect("a coordinate"),
+            ),
+            direction: FeatureDirection3::new(Vector3::new(0.0, 0.0, -1.0)).expect("a direction"),
+        };
+        let hole = hole_of(HoleStated {
+            profile: None,
+            profile_filter: None,
+            direction: None,
+            placements: Some(std::slice::from_ref(&placement)),
+            shape: &shape,
+            extent: Some(&LinearTermination::Blind { length: NonZeroLength::new(10.0).expect("a length") }),
+            bottom: None,
+            taper_angle: None,
+        });
+        assert_eq!(hole.points, F3dHolePoints::AtPlacement);
+        assert_eq!(hole.sketch, "", "a hole placed on a face states no sketch of its own");
+        assert_eq!(hole.placement, F3dHolePlacement::Directed { position: [20.0, -10.0, 10.0], direction: [0.0, 0.0, -1.0] });
+    }
+
+    /// A hole with no profile whose placement is read from a body's cylinder, not stated by the
+    /// file, has no position this import can restate: it names why instead of drilling somewhere.
+    #[test]
+    fn a_hole_with_no_profile_and_no_directed_placement_stays_unresolved() {
+        let shape = HoleShape::new(HoleConstruction::form(HoleKind::Simple), None, Some(PositiveLength::new(6.0).expect("a diameter")))
+            .expect("a plain hole");
+        let placement = HolePlacement::Axis {
+            origin: FinitePoint3::from_coordinates(FiniteReal::ZERO, FiniteReal::ZERO, FiniteReal::new(10.0).expect("a coordinate")),
+            axis: FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).expect("a direction"),
+        };
+        let hole = hole_of(HoleStated {
+            profile: None,
+            profile_filter: None,
+            direction: None,
+            placements: Some(std::slice::from_ref(&placement)),
+            shape: &shape,
+            extent: Some(&LinearTermination::ThroughAll {}),
+            bottom: None,
+            taper_angle: None,
+        });
+        let F3dHolePoints::Unresolved { reason } = &hole.points else { panic!("a hole with no profile and no directed placement states no points") };
+        assert!(reason.contains("no profile"), "{reason}");
+        let F3dHolePlacement::Unresolved { reason } = &hole.placement else { panic!("an axis is not a directed placement") };
+        assert!(reason.contains("axis"), "{reason}");
     }
 
     /// A thread drawn from the standard the file names, with the designation, class, handedness and

@@ -437,31 +437,37 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                     F3dHoleKind::Unresolved { reason } => return Err(format!("{}: {reason}", feature.name)),
                 };
                 let Some(diameter) = hole.diameter else { return Err(format!("{}: it states no bore diameter", feature.name)) };
-                let sketch = *sketches.get(hole.sketch.as_str()).ok_or_else(|| format!("{} drills a sketch that is not before it", feature.name))?;
-                let source = timeline
-                    .sketches
-                    .iter()
-                    .find(|candidate| candidate.id == hole.sketch)
-                    .ok_or_else(|| format!("{} drills a sketch the decode did not read", feature.name))?;
-                let normal = source.plane.as_ref().ok_or_else(|| format!("{} drills a sketch whose plane was not resolved", feature.name))?.normal;
-                // The file's direction and the sketch's plane are what the drill is measured against:
-                // a hole square to its sketch goes into the material on one side of it or the other,
-                // and a direction across the plane is no hole this rebuild can place.
-                let facing = direction[0] * normal[0] + direction[1] * normal[1] + direction[2] * normal[2];
-                if facing.abs() < 1.0 - 1e-9 {
-                    return Err(format!("{}: its drilling direction is not square to its sketch's plane", feature.name));
-                }
-                let ids = match &hole.points {
+                // A hole the file places on a point of a face states no sketch to drill: its position
+                // and direction are the placement's own, and no sketch's plane is checked against them.
+                let points = match &hole.points {
+                    F3dHolePoints::AtPlacement => None,
                     F3dHolePoints::Points(points) => {
+                        let sketch =
+                            *sketches.get(hole.sketch.as_str()).ok_or_else(|| format!("{} drills a sketch that is not before it", feature.name))?;
+                        let source = timeline
+                            .sketches
+                            .iter()
+                            .find(|candidate| candidate.id == hole.sketch)
+                            .ok_or_else(|| format!("{} drills a sketch the decode did not read", feature.name))?;
+                        let normal =
+                            source.plane.as_ref().ok_or_else(|| format!("{} drills a sketch whose plane was not resolved", feature.name))?.normal;
+                        // The file's direction and the sketch's plane are what the drill is measured against:
+                        // a hole square to its sketch goes into the material on one side of it or the other,
+                        // and a direction across the plane is no hole this rebuild can place.
+                        let facing = direction[0] * normal[0] + direction[1] * normal[1] + direction[2] * normal[2];
+                        if facing.abs() < 1.0 - 1e-9 {
+                            return Err(format!("{}: its drilling direction is not square to its sketch's plane", feature.name));
+                        }
                         let named = point_ids
                             .get(hole.sketch.as_str())
                             .ok_or_else(|| format!("{}: the point it starts from is not in its sketch", feature.name))?;
-                        points
+                        let ids = points
                             .iter()
                             .map(|point| {
                                 named.get(point).cloned().ok_or_else(|| format!("{}: the point it starts from is not in its sketch", feature.name))
                             })
-                            .collect::<Result<Vec<String>, String>>()?
+                            .collect::<Result<Vec<String>, String>>()?;
+                        Some(SketchPoints { sketch, ids, flip: facing > 0.0, single: false, legacy_face_roles: false })
                     }
                     F3dHolePoints::Unresolved { reason } => return Err(format!("{}: {reason}", feature.name)),
                 };
@@ -483,7 +489,7 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                     diameter: Expr::from(format!("{} mm", round(diameter)).as_str()),
                     depth,
                     hole: bore,
-                    points: Some(SketchPoints { sketch, ids, flip: facing > 0.0, single: false, legacy_face_roles: false }),
+                    points,
                     thread,
                     modeled,
                     thread_depth,

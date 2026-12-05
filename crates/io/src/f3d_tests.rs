@@ -15,8 +15,8 @@ use super::brep::{Body, Surface};
 use super::design::appearance::MapKind;
 use super::design::writer::DesignWriter;
 use super::timeline::{
-    F3dCurveKind, F3dFeatureDefinition, F3dFeatureKind, F3dFeatureStatus, MAX_CONSTRAINTS, MAX_CURVES, MAX_FEATURES, MAX_PARAMETERS, MAX_SKETCHES,
-    f3d_timeline, over_limit,
+    F3dCurveKind, F3dFeatureDefinition, F3dFeatureKind, F3dFeatureStatus, F3dHolePoints, MAX_CONSTRAINTS, MAX_CURVES, MAX_FEATURES, MAX_PARAMETERS,
+    MAX_SKETCHES, f3d_timeline, over_limit,
 };
 use super::timeline_report::{timeline_counts, timeline_report};
 use super::{f3d_bodies, f3d_to_step, is_f3d_path};
@@ -1732,4 +1732,41 @@ fn f3d_native_a_hole_runs_through_all_and_the_thread_it_lacks_is_refused() {
     assert!(reason.contains("against the file's 1241.963"), "{reason}");
     assert!(reason.contains("its centre of mass is"), "{reason}");
     assert!(reason.contains("it has 5 face(s) against the file's 8"), "{reason}");
+}
+
+/// A hole the file places on a point of a face, with no sketch and no profile filter, drills where
+/// that directed placement states: `hole-plain-d6-blind.f3d` rebuilds into its own body, 7813.365
+/// mm³ in eight faces, closed.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_a_hole_placed_on_a_point_of_a_face_drills_there() {
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    // The variable names one file at a time, and the batch hands it the corpus: a file that places
+    // no hole on a point of a face is one this test says nothing about.
+    let placed = timeline.features.iter().any(|feature| match &feature.definition {
+        F3dFeatureDefinition::Hole(hole) => hole.points == F3dHolePoints::AtPlacement,
+        _ => false,
+    });
+    if !placed {
+        println!("{path} places no hole on a point of a face: this test reads hole-plain-d6-blind.f3d");
+        return;
+    }
+    println!("\n=== {path} ===");
+    let reference = f3d_reference_bodies(&bytes, &path);
+    let file = &reference[0];
+    println!("file body: {:.3} mm³, {} faces, closed {}", file.volume, file.faces, file.closed);
+    let native = crate::f3d_native_design(&timeline, &reference).expect("a hole at the placement the file states rebuilds");
+    assert!(
+        native.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)),
+        "every feature builds: {:?}",
+        native.features.iter().map(|feature| (&feature.name, &feature.status)).collect::<Vec<_>>()
+    );
+    assert_eq!(native.bodies.len(), 1, "the history ends in one body: {:?}", native.bodies);
+    let body = &native.bodies[0];
+    println!("rebuilt body: {:.3} mm³, {} faces, closed {}", body.volume, body.faces, body.closed);
+    assert!(rel(body.volume, 7813.365) <= 1e-5, "the drilled body is the one measured for it: {body:?}");
+    assert_eq!(body.faces, 8, "{body:?}");
+    assert!(body.closed, "{body:?}");
 }
