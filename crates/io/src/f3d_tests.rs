@@ -1771,6 +1771,64 @@ fn f3d_a_hole_placed_on_a_point_of_a_face_drills_there() {
     assert!(body.closed, "{body:?}");
 }
 
+/// A hole whose thread this import does not carry — `thread-cosmetic-M6-through.f3d`: the file
+/// drills a plain 5.035 mm bore through a 30 × 20 × 10 mm block, and rebuilds into its own body,
+/// 7800.892 mm³ in seven faces, closed.
+///
+/// The file does state a thread: `M6x1`, in a `Thread` scope of its own
+/// (`design-parameter-scope#56288`, record 422, class tag 334, beside the hole's `d9` `ThreadOffset`
+/// and `d10` `ThreadDepth`). The neutral model does not project it onto the hole — only the scopes
+/// the file's ordinal list names become features, and this one is not among them
+/// (`vendor/cadmpeg/cadmpeg-codec-f3d/src/design/feature_project.rs:702-707`), and the hole's own
+/// `specification` is stated as none there. So the hole this rebuild drills is the plain bore the
+/// sketch gives, and what it states is [`F3dThreadSel::None`]: the cosmetic thread is a step this
+/// import does not take yet, and this test holds that so a rebuild that starts taking it says so.
+///
+/// The variable names one file at a time, and the batch hands it the corpus: a file whose bore is
+/// not a 5.035 mm through bore is one this test says nothing about.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_a_cosmetic_thread_is_not_yet_carried() {
+    // `SOLIDCRAFT_F3D="thread-cosmetic-M6-through.f3d" cargo test -p solidcraft-io -- --ignored --nocapture f3d_a_cosmetic_thread_is_not_yet_carried`.
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    let hole = timeline.features.iter().find_map(|feature| match &feature.definition {
+        F3dFeatureDefinition::Hole(hole) => Some((feature.name.as_str(), hole)),
+        _ => None,
+    });
+    let Some((name, hole)) = hole else {
+        println!("{path} holds no hole: this test reads thread-cosmetic-M6-through.f3d");
+        return;
+    };
+    let tap_bore =
+        hole.termination == super::timeline::F3dHoleTermination::ThroughAll && hole.diameter.is_some_and(|diameter| (diameter - 5.035).abs() < 1e-9);
+    if !tap_bore {
+        println!("{path} drills no 5.035 mm through bore: this test reads thread-cosmetic-M6-through.f3d");
+        return;
+    }
+    println!("\n=== {path} ===");
+    // What the hole itself states: nothing of a thread. The file's own declaration stays in the
+    // scope this import does not read, so there is nothing to carry even if the rebuild wanted to.
+    assert_eq!(name, "Foratura 1", "the hole the file drills");
+    assert_eq!(hole.thread, super::timeline::F3dThreadSel::None, "the file states no thread on the hole itself");
+    let reference = f3d_reference_bodies(&bytes, &path);
+    let file = &reference[0];
+    println!("file body: {:.3} mm³, {} faces, closed {}", file.volume, file.faces, file.closed);
+    let native = crate::f3d_native_design(&timeline, &reference).expect("a plain through bore rebuilds");
+    assert!(
+        native.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)),
+        "every feature builds: {:?}",
+        native.features.iter().map(|feature| (&feature.name, &feature.status)).collect::<Vec<_>>()
+    );
+    assert_eq!(native.bodies.len(), 1, "the history ends in one body: {:?}", native.bodies);
+    let body = &native.bodies[0];
+    println!("rebuilt body: {:.3} mm³, {} faces, closed {}", body.volume, body.faces, body.closed);
+    assert!(rel(body.volume, 7800.892) <= 1e-5, "the drilled body is the one measured for it: {body:?}");
+    assert_eq!(body.faces, 7, "{body:?}");
+    assert!(body.closed, "{body:?}");
+}
+
 /// Whether the chains an extrude names sit one inside the other, as the rebuild's own polygon
 /// reading tells it: the guard for a file whose two selected chains are one region and its hole.
 fn two_chains_nest(source: &F3dSketch, indices: &[u32]) -> bool {
