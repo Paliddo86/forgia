@@ -1670,6 +1670,7 @@ fn family_of(operation: &FeatureOperation) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::features::{FeatureDirection3, FinitePoint3, RevolutionAxis, SelectionMembers, SketchProfileRegions};
     use cadmpeg_ir::geometry::DirectedParameterRange;
     use cadmpeg_ir::math::Vector3;
@@ -1891,5 +1892,85 @@ mod tests {
         let F3dHolePlacement::Unresolved { reason } = &hole.placement else { panic!("a hole with no placement states no position") };
         assert!(reason.contains("no placement"), "{reason}");
         assert_eq!(hole.kind, F3dHoleKind::Simple, "the rest of the hole is still restated");
+    }
+
+    /// A thread drawn from the standard the file names, with the designation, class, handedness and
+    /// length it states.
+    fn threaded(designation: Option<&str>, class: Option<&str>, modeled: bool, hand: ThreadHand, depth: HoleThreadDepth) -> HoleSpecification {
+        HoleSpecification::Threaded {
+            standard: NonBlankString::new("ISO").expect("a thread standard"),
+            designation: designation.map(str::to_string),
+            class: class.map(str::to_string),
+            modeled,
+            cosmetic: false,
+            pitch: None,
+            major_diameter: None,
+            hand,
+            depth,
+            clearance: None,
+        }
+    }
+
+    /// A hole the file threads restates the standard, the class, the handedness and the length it
+    /// names: the bore is not taken for a plain one.
+    #[test]
+    fn a_threaded_hole_states_the_standard_and_length_the_file_names() {
+        let sketch = SketchId::mint("synthetic:test:sketch#thread").expect("a valid sketch id");
+        let depth = HoleThreadDepth::Blind { depth: PositiveLength::new(12.0).expect("a positive thread length") };
+        let shape = HoleShape::new(
+            HoleConstruction::Form {
+                kind: HoleKind::Simple,
+                specification: Some(Box::new(threaded(Some("M7"), Some("6H"), true, ThreadHand::Right, depth))),
+            },
+            None,
+            Some(PositiveLength::new(6.036).expect("a diameter")),
+        )
+        .expect("a threaded hole");
+        let hole = hole_of(HoleStated {
+            profile: Some(&point_profile(&sketch, "thread")),
+            profile_filter: Some(HoleProfileFilter::Points),
+            direction: None,
+            placements: None,
+            shape: &shape,
+            extent: Some(&LinearTermination::ThroughAll {}),
+            bottom: None,
+            taper_angle: None,
+        });
+        assert_eq!(
+            hole.thread,
+            F3dThreadSel::Threaded(F3dThread {
+                designation: "M7".to_string(),
+                class: Some("6H".to_string()),
+                modeled: true,
+                hand: F3dThreadHand::Right,
+                depth: Some(12.0),
+            })
+        );
+    }
+
+    /// A thread this import cannot restate says why: one with no designation, one whose depth
+    /// follows the tapped standard's runout, and a clearance bore the file models as geometry.
+    #[test]
+    fn a_thread_this_import_cannot_restate_says_why() {
+        let unnamed = threaded(None, Some("6H"), true, ThreadHand::Right, HoleThreadDepth::HoleDepth);
+        let F3dThreadSel::Unresolved { reason } = thread_of(&unnamed) else { panic!("a thread with no designation is not restated") };
+        assert!(reason.contains("designation"), "{reason}");
+
+        let runout = threaded(Some("M7"), Some("6H"), true, ThreadHand::Right, HoleThreadDepth::TappedStandard);
+        let F3dThreadSel::Unresolved { reason } = thread_of(&runout) else { panic!("a tapped standard is not a length this import states") };
+        assert!(reason.contains("runout"), "{reason}");
+
+        let modelled = HoleSpecification::Clearance {
+            standard: NonBlankString::new("ISO").expect("a fastener standard"),
+            designation: Some("M7".to_string()),
+            fit: None,
+            modeled: true,
+            cosmetic: false,
+            hand: ThreadHand::Right,
+            depth: HoleThreadDepth::HoleDepth,
+            clearance: Some(Length::new(0.1).expect("a clearance")),
+        };
+        let F3dThreadSel::Unresolved { reason } = thread_of(&modelled) else { panic!("a modelled clearance bore is not a plain bore") };
+        assert!(reason.contains("geometry"), "{reason}");
     }
 }
