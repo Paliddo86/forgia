@@ -15,8 +15,8 @@ use super::brep::{Body, Surface};
 use super::design::appearance::MapKind;
 use super::design::writer::DesignWriter;
 use super::timeline::{
-    F3dCurveGeometry, F3dCurveKind, F3dFeatureDefinition, F3dFeatureKind, F3dFeatureStatus, F3dHolePoints, F3dProfileSel, F3dSketch, MAX_CONSTRAINTS,
-    MAX_CURVES, MAX_FEATURES, MAX_PARAMETERS, MAX_SKETCHES, f3d_timeline, over_limit,
+    F3dCurveGeometry, F3dCurveKind, F3dFeatureDefinition, F3dFeatureKind, F3dFeatureStatus, F3dHoleKind, F3dHolePoints, F3dHoleTermination,
+    F3dProfileSel, F3dSketch, MAX_CONSTRAINTS, MAX_CURVES, MAX_FEATURES, MAX_PARAMETERS, MAX_SKETCHES, f3d_timeline, over_limit,
 };
 use super::timeline_report::{timeline_counts, timeline_report};
 use super::{f3d_bodies, f3d_to_step, is_f3d_path};
@@ -1825,6 +1825,74 @@ fn f3d_a_cosmetic_thread_is_not_yet_carried() {
     let body = &native.bodies[0];
     println!("rebuilt body: {:.3} mm³, {} faces, closed {}", body.volume, body.faces, body.closed);
     assert!(rel(body.volume, 7800.892) <= 1e-5, "the drilled body is the one measured for it: {body:?}");
+    assert_eq!(body.faces, 7, "{body:?}");
+    assert!(body.closed, "{body:?}");
+}
+
+/// A hole `hole-plain-d8-through.f3d` states in a scope whose tail is 99 bytes: the plain Hole tail
+/// the file writes with one member and no Thread, which the codec did not admit — the scope was
+/// dropped and the timeline item stayed unknown. The tail is admitted now, with the preceding-history
+/// offset measured at 42 in this file's own bytes, and what the item states reaches the neutral model:
+/// an 8 mm bore, through all, placed on a point of the face. The rebuild drills it into the file's own
+/// body, 7497.345 mm³ in seven faces, closed.
+///
+/// The variable names one file at a time, and the batch hands it the corpus: a file whose hole is not
+/// an 8 mm through bore placed on a point of a face is one this test says nothing about.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_a_hole_whose_scope_tail_is_99_bytes_drills_the_file_body() {
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    let hole = timeline.features.iter().find_map(|feature| match &feature.definition {
+        F3dFeatureDefinition::Hole(hole)
+            if hole.points == F3dHolePoints::AtPlacement
+                && hole.termination == F3dHoleTermination::ThroughAll
+                && hole.diameter.is_some_and(|diameter| rel(diameter, 8.0) < 1e-9) =>
+        {
+            Some((feature.name.as_str(), hole))
+        }
+        _ => None,
+    });
+    let Some((name, hole)) = hole else {
+        println!("{path} drills no 8 mm through bore at a placement: this test reads hole-plain-d8-through.f3d");
+        return;
+    };
+    println!("\n=== {path} ===");
+    // What the hole states, now that its scope is read: no sketch and no profile filter select it, so
+    // its placement is where it starts, and the bore is plain — the file states no thread on it.
+    assert_eq!(name, "Foratura 1", "the hole the file drills");
+    assert!(hole.sketch.is_empty(), "the file selects no sketch for it: {}", hole.sketch);
+    assert!(
+        matches!(hole.kind, F3dHoleKind::Drilled { tip_angle } if (tip_angle - 118.0).abs() < 1e-9),
+        "the bore is a drilled one: {:?}",
+        hole.kind
+    );
+    assert_eq!(hole.thread, super::timeline::F3dThreadSel::None, "the file states no thread on the hole itself");
+    match &hole.placement {
+        super::timeline::F3dHolePlacement::Directed { position, direction } => {
+            assert!(position.iter().zip([0.0, 0.0, 10.0]).all(|(stated, expected)| (stated - expected).abs() < 1e-9), "{position:?}");
+            assert!(direction.iter().zip([0.0, 0.0, -1.0]).all(|(stated, expected)| (stated - expected).abs() < 1e-9), "{direction:?}");
+        }
+        super::timeline::F3dHolePlacement::Unresolved { reason } => panic!("the hole states where it starts: {reason}"),
+    }
+    let reference = f3d_reference_bodies(&bytes, &path);
+    assert_eq!(reference.len(), 1, "the file's body map names one body: {reference:?}");
+    let file = &reference[0];
+    println!("file body: {:.3} mm³, {} faces, closed {}", file.volume, file.faces, file.closed);
+    assert!(rel(file.volume, 7497.345) <= 1e-5, "the file's body is the one measured for it: {file:?}");
+    assert_eq!(file.faces, 7, "{file:?}");
+    assert!(file.closed, "{file:?}");
+    let native = crate::f3d_native_design(&timeline, &reference).expect("a plain through bore rebuilds");
+    assert!(
+        native.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)),
+        "every feature builds: {:?}",
+        native.features.iter().map(|feature| (&feature.name, &feature.status)).collect::<Vec<_>>()
+    );
+    assert_eq!(native.bodies.len(), 1, "the history ends in one body: {:?}", native.bodies);
+    let body = &native.bodies[0];
+    println!("rebuilt body: {:.3} mm³, {} faces, closed {}", body.volume, body.faces, body.closed);
+    assert!(rel(body.volume, 7497.345) <= 1e-5, "the drilled body is the one measured for it: {body:?}");
     assert_eq!(body.faces, 7, "{body:?}");
     assert!(body.closed, "{body:?}");
 }

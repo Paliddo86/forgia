@@ -1138,7 +1138,8 @@ pub(crate) fn parameter_scope_tail_length_is_valid(
     }
     match kind {
         "CopyPasteBodies" => tail_length == 110,
-        "Hole" => matches!(tail_length, 72 | 76 | 77 | 78 | 87 | 109 | 119),
+        // SolidCraft: 99 is the plain Hole's tail, the 110-byte form with its one member.
+        "Hole" => matches!(tail_length, 72 | 76 | 77 | 78 | 87 | 99 | 109 | 119),
         "CoilPrimitive" => matches!(tail_length, 72 | 76 | 77 | 78 | 87 | 88),
         _ => matches!(tail_length, 72 | 76 | 77 | 78 | 87),
     }
@@ -1337,6 +1338,8 @@ fn parameter_scope_previous_history_offset_for_form(
             Some(crate::layout::ordinary_rigid_group_tail_88::PREVIOUS_HISTORY_STATE_ID)
         }
         ("Hole", 98) => Some(42),
+        // SolidCraft: the 99-byte plain Hole tail states its preceding history where the 98-byte one does.
+        ("Hole", 99) => Some(42),
         ("Hole", 108) => Some(52),
         ("CopyPasteBodies", 110) | ("Hole", 109) => Some(53),
         ("Hole", 119) => Some(63),
@@ -1411,6 +1414,8 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 || (kind == "Hole"
                     && reciprocal_hole_tail(bytes.get(kind_end..paired_at)?, record_index)
                         .is_some());
+            // SolidCraft: a plain Hole's own 99-byte tail, the 110-byte form without a Thread member.
+            let fixed_tail = fixed_tail || (kind == "Hole" && tail_length == 99);
             if fixed_tail
                 && parameter_scope_tail_length_is_valid(kind, tail_length)
                 && fixed_candidate
