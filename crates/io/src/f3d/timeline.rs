@@ -1053,7 +1053,7 @@ fn base_feature_of(timeline: &mut F3dTimeline, bytes: &[u8], file: &str) {
     }
     // The title the writer states in the STEP header is the file's name, never the path it was
     // read from: a design must not carry the reader's own directories.
-    let title = file.rsplit('/').next().unwrap_or(file);
+    let title = super::file_name(file);
     let step = match super::step_out::bodies_to_step(&named, title) {
         Ok((step, omitted)) => {
             // The writer says what it left out — a face with no STEP surface, an edge with no exact

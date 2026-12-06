@@ -47,6 +47,18 @@ use history_states::BodySets;
 /// takes ([`crate::limits`]).
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
 
+/// The file's own name, with no folder: what the STEP header carries as the title.
+///
+/// The platform's own path rules give the name (`\` separates on Windows, `/` elsewhere); a
+/// path another platform wrote is cut at both, so the same file is named the same on every
+/// platform. An empty path, or one that names no component, is its own name.
+pub(crate) fn file_name(file: &str) -> &str {
+    match std::path::Path::new(file).file_name().and_then(std::ffi::OsStr::to_str) {
+        Some(name) => name.rsplit(['/', '\\']).next().unwrap_or(name),
+        None => file,
+    }
+}
+
 /// Is this a Fusion 360 file name (`.f3d` or `.f3z`, any case)?
 pub fn is_f3d_path(file: &str) -> bool {
     // A name without a dot has no extension: `f3d` is not `something.f3d`.
@@ -424,7 +436,7 @@ pub(crate) fn f3d_base_feature_state_bodies(bytes: &[u8], file: &str) -> Result<
 /// in hidden, as the design shows it.
 pub fn f3d_to_step(bytes: &[u8], file: &str) -> Result<(String, Vec<String>), String> {
     let read = f3d_bodies(bytes, file)?;
-    let title = file.rsplit('/').next().unwrap_or(file);
+    let title = file_name(file);
     let named = read.named_hidden();
     let bodies: Vec<(&str, &Body)> = named.iter().map(|(name, body, _)| (*name, *body)).collect();
     let hidden: Vec<bool> = named.iter().map(|(_, _, hidden)| *hidden).collect();

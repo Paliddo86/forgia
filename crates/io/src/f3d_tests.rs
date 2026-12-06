@@ -105,6 +105,14 @@ fn is_f3d_path_reads_f3d_and_f3z_in_any_case() {
 }
 
 #[test]
+fn file_name_is_the_last_component_of_a_path_on_every_platform() {
+    assert_eq!(super::file_name("a/b/c.f3d"), "c.f3d");
+    assert_eq!(super::file_name("C:\\dir\\c.f3d"), "c.f3d");
+    assert_eq!(super::file_name("c.f3d"), "c.f3d");
+    assert_eq!(super::file_name(""), "");
+}
+
+#[test]
 fn a_cube_blob_is_one_closed_body_of_six_faces() {
     let zip = f3d_with_blob("cube", &cube_blob(UNITS));
     let read = f3d_bodies(&zip, "cube.f3d").expect("the cube reads");
