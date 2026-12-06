@@ -1,0 +1,15 @@
+{
+  "en": {
+    "ui.f3d_binding_bbox": "{u0}–{u1} × {v0}–{v1} mm",
+    "ui.f3d_binding_leave": "Leave this text as it is",
+    "ui.f3d_binding_loop": "Loop {number}: {bbox}",
+    "ui.f3d_binding_no_geometry": "no geometry this import draws",
+    "ui.f3d_binding_profile": "Profile",
+    "ui.f3d_binding_text": "“{text}” in {font}, {height} mm high",
+    "ui.f3d_binding_thread": "The thread on {hole} cannot be stated yet",
+    "ui.f3d_bindings_apply": "Import these profiles",
+    "ui.f3d_bindings_never": "Don't ask again",
+    "ui.f3d_bindings_title": "Answer the texts of the file",
+    "ui.f3d_bindings_why": "The file states its texts but not the profile each one is drawn into. Choose one for each text, or leave it as it is."
+  }
+}

@@ -2125,3 +2125,87 @@ fn german_open_linked_design_statuses_keep_a_stitch_diagnostic_file_name() {
     assert_eq!(said(&app), format!("{file}: {}", crate::i18n::tr_diagnostic("not allowed")));
     assert!(!said(&app).contains(&stitch), "{}", said(&app));
 }
+
+/// A `.f3d` import's reply whose history stopped at a text without its profile: the questions a
+/// user answers with `bindings`.
+fn f3d_bindings_reply() -> serde_json::Value {
+    json!({
+        "content_sha256": "a".repeat(64),
+        "needs": [{
+            "kind": "text_profile",
+            "sketch": "sketch:1",
+            "text": {"id": "text:1", "text": "PART 7", "font": "Arial", "height": 12.0, "angle": 0.0, "bold": false},
+            "profiles": [
+                {"curves": ["curve:1", "curve:2"], "bbox": [0.0, 0.0, 40.0, 12.0]},
+                {"curves": ["curve:3"], "bbox": [50.0, 0.0, 90.0, 12.0]}
+            ]
+        }]
+    })
+}
+
+/// A reply that names no question: the file leaves nothing open.
+#[test]
+fn f3d_bindings_ask_nothing_for_a_reply_without_needs() {
+    let mut w = Win::new();
+    for reply in [json!({"content_sha256": "a".repeat(64)}), json!({"content_sha256": "a".repeat(64), "needs": []})] {
+        crate::f3d_bindings::offer(&mut w.app, "a/b/part.f3d", &reply);
+        assert!(w.app.f3d_bindings.is_none(), "a reply with no need opens no dialog: {reply}");
+        w.frame(vec![]);
+        assert!(crate::scenario::handle_at("f3d_bindings:apply").is_none(), "no dialog is drawn");
+    }
+}
+
+/// A reply with a text's profile open opens the dialog, and confirming it runs the import again
+/// with the profile the row picked as a binding.
+#[test]
+fn f3d_bindings_ask_a_text_and_confirm_it_with_the_chosen_profile() {
+    let mut w = Win::new();
+    let path = "/nonexistent/f3d-bindings/part.f3d";
+    crate::f3d_bindings::offer(&mut w.app, path, &f3d_bindings_reply());
+    assert!(w.app.f3d_bindings.is_some(), "a need opens the dialog");
+    w.frame(vec![]);
+    assert!(crate::scenario::handle_at("f3d_bindings:apply").is_some(), "the dialog is shown");
+    // The second loop is picked, as the dialog's row chooses it.
+    let offer = w.app.f3d_bindings.as_mut().expect("the offer waits");
+    offer.picks[0] = 2;
+    let bindings = offer.chosen_bindings();
+    assert_eq!(bindings["texts"].as_array().map(Vec::len), Some(1));
+    assert_eq!(bindings["texts"][0]["sketch"], "sketch:1");
+    assert_eq!(bindings["texts"][0]["text"], "text:1");
+    assert_eq!(bindings["texts"][0]["profile"], json!(["curve:3"]));
+    let params = crate::f3d_bindings::rerun_params(path, &bindings);
+    assert_eq!(params["path"], path);
+    assert_eq!(params["history"], "features");
+    assert_eq!(params["bindings"]["texts"][0]["profile"], json!(["curve:3"]));
+    w.app.status = None;
+    crate::f3d_bindings::confirm(&mut w.app);
+    assert!(w.app.f3d_bindings.is_none(), "the answer closes the dialog");
+    let (said, _, is_error) = w.app.status.as_ref().expect("the import runs again");
+    assert!(said.contains("part.f3d"), "the import that brought the file in ran again: {said}");
+    assert!(*is_error, "there is no file at that path: {said}");
+}
+
+/// A file answered before is not asked again: "Don't ask again" leaves its bodies, and the
+/// profiles confirmed for it are stated again when it opens.
+#[test]
+fn f3d_bindings_remember_a_file_and_do_not_ask_it_again() {
+    let digest = "a".repeat(64);
+    let path = "/nonexistent/f3d-bindings/part.f3d";
+    // Left alone: no dialog, and nothing runs.
+    let mut w = Win::new();
+    w.app.f3d_bindings_answers.remember(digest.clone(), crate::f3d_bindings::Answer::Leave);
+    crate::f3d_bindings::offer(&mut w.app, path, &f3d_bindings_reply());
+    assert!(w.app.f3d_bindings.is_none(), "a file left alone is not asked again");
+    w.frame(vec![]);
+    assert!(crate::scenario::handle_at("f3d_bindings:apply").is_none(), "no dialog is drawn");
+    // Answered: the profiles are stated again, with no dialog.
+    let mut w = Win::new();
+    let bindings = json!({"texts": [{"sketch": "sketch:1", "text": "text:1", "profile": ["curve:3"]}]});
+    w.app.f3d_bindings_answers.remember(digest, crate::f3d_bindings::Answer::Bindings(bindings));
+    crate::f3d_bindings::offer(&mut w.app, path, &f3d_bindings_reply());
+    assert!(w.app.f3d_bindings.is_none(), "a file answered before is not asked again");
+    w.frame(vec![]);
+    assert!(crate::scenario::handle_at("f3d_bindings:apply").is_none(), "no dialog is drawn");
+    let (said, _, is_error) = w.app.status.as_ref().expect("its answered import runs again");
+    assert!(said.contains("part.f3d") && *is_error, "the remembered answer states the import: {said}");
+}
