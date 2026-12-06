@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 use super::check::{located, whole};
 use super::component::{ExprMatrixParam, MatrixTolerance};
 use super::diagnostics::ProfileReport;
-use super::file::{HistoryParam, NamesParam, ReaderParam, UpParam};
+use super::file::{BindingsParam, HistoryParam, NamesParam, ReaderParam, UpParam};
 use super::types::not_blank_pattern;
 
 /// What `folder` says when it is neither true nor false, as `step_options` has it.
@@ -162,9 +162,15 @@ pub struct InsertStepKeys {
     #[schemars(with = "Option<bool>")]
     pub folder: Option<bool>,
     /// For a FreeCAD file: its sketches and features rebuilt as SolidCraft features (the
-    /// default), or only its solids as one Import feature.
+    /// default), or only its solids as one Import feature. For a Fusion 360 `.f3d` file: the same
+    /// choice, and `features` takes `bindings`.
     #[serde(default)]
     pub history: Option<HistoryParam>,
+    /// For a Fusion 360 `.f3d` file with `history: features` (refused for any other file, and with
+    /// `history: solids`): what a user has stated about its history, so a text that names no
+    /// profile and a hole that names no thread rebuild instead of stopping the history.
+    #[serde(default)]
+    pub bindings: Option<BindingsParam>,
     /// true brings every solid in as a body of the import's own component: no components below
     /// it, no occurrences and no joints, a part the file places several times one body per
     /// placement where the file places it. Each body's name is prefixed with the outermost named
@@ -237,6 +243,7 @@ fn leave_unread(value: &mut Value) {
             "names",
             "folder",
             "history",
+            "bindings",
             "flatten",
             "reader",
             "matrix",
@@ -329,11 +336,17 @@ pub struct StepInserted {
     pub created_bodies: Vec<String>,
     /// What the file reader noticed and put right.
     pub warnings: Vec<String>,
-    /// A FreeCAD file only: `"features"` when its sketches and features were rebuilt;
-    /// `"sketches"` when its solids came in as one Import feature with its sketches beside them;
-    /// absent when its solids came in alone.
+    /// A FreeCAD or Fusion 360 file only: `"features"` when its sketches and features were
+    /// rebuilt; `"sketches"` when its solids came in as one Import feature with its sketches
+    /// beside them; absent when its solids came in alone. A Fusion 360 file's history that was
+    /// not rebuilt takes this absence too, and says why in `warnings`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<String>,
+    /// A Fusion 360 file whose history was not rebuilt: what the file left open, as the questions
+    /// its `bindings` answer. Absent when the history was rebuilt or the file leaves nothing open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<Value>")]
+    pub needs: Vec<solidcraft_io::F3dDecision>,
     /// FreeCAD only, with `history: features` or `sketches`: the ids of the features the rebuild
     /// added (with `sketches`, the sketches).
     #[serde(default, skip_serializing_if = "Option::is_none")]

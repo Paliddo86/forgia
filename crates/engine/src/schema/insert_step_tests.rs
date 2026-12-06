@@ -15,6 +15,7 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(
         input_schema_for::<InsertStepParams>(),
         &[
+            "bindings",
             "body_index",
             "envelope",
             "flatten",
@@ -74,6 +75,10 @@ fn strict_keeps_todays_errors() {
         ("file.insert_step", json!({"path": "a.step", "matrix": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "tolerance": 0.01})),
         ("file.insert_step", json!({"path": "a.step", "link": "yes"})),
         ("file.insert_step", json!({"path": "a.stl", "link": "yes"})),
+        // `bindings` reads as the handler reads it: the same words, and the same refusal.
+        ("file.insert_step", json!({"path": "a.step", "bindings": 5})),
+        ("file.insert_step", json!({"path": "a.f3d", "bindings": {"texts": [{"sketch": 5}]}})),
+        ("file.insert_step", json!({"path": "a.f3d", "bindings": {"texts": [], "threads": 5}})),
         // A file that isn't there.
         ("file.insert_step", json!({"path": "does-not-exist.step"})),
         ("file.insert_step", json!({"path": "does-not-exist.step", "up": "Z", "names": " Auto ", "folder": false})),
@@ -518,4 +523,41 @@ fn surface_bodies_are_listed_only_when_a_body_fell_back_to_surfaces() {
     assert_eq!(split["surface_bodies"].as_array().map(Vec::len), Some(1), "{split}");
     let solids = run(json!({"path": frame, "split_to_files": true, "split_folder": parts.to_string_lossy(), "overwrite": true}));
     assert!(solids.get("surface_bodies").is_none(), "{solids}");
+}
+
+/// `bindings` and `needs` are the two directions of one exchange: what a `.f3d` file's history
+/// leaves open travels out in a reply's `needs`, and the answer comes back as `bindings`, in the
+/// same words — so a caller can hand a question back as it stands.
+#[test]
+fn the_answers_and_the_questions_round_trip() {
+    let answers = json!({
+        "texts": [{"sketch": "sketch-1", "text": "text-1", "profile": ["c1", "c2"]}],
+        "threads": [{"hole": "Hole 1", "designation": "M6x1", "class": null, "depth": null, "modeled": false}],
+    });
+    let keys = parse(json!({"path": "part.f3d", "bindings": answers.clone()})).unwrap_or_else(|e| panic!("{e}")).0;
+    let bindings = keys.bindings.expect("`bindings` reads").0;
+    assert_eq!(bindings.texts.len(), 1);
+    assert_eq!(bindings.texts[0].profile, ["c1", "c2"]);
+    assert_eq!(bindings.threads.len(), 1);
+    assert_eq!(serde_json::to_value(&bindings).expect("the answers write back"), answers);
+
+    // A question a refusal hands back reads back as the same question.
+    let question = json!({
+        "kind": "text_profile",
+        "sketch": "sketch-1",
+        "text": {
+            "id": "text-1", "text": "AB", "font": "DIN Alternate", "height": 4.0, "angle": 0.0, "bold": false,
+            "horizontal_alignment": null, "vertical_alignment": null, "frame": [0.0, 0.0, 8.0, 4.0],
+        },
+        "profiles": [{"curves": ["c1", "c2"], "bbox": [0.0, 0.0, 8.0, 4.0]}],
+    });
+    let read: solidcraft_io::F3dDecision = serde_json::from_value(question.clone()).expect("a question reads back");
+    assert_eq!(serde_json::to_value(&read).expect("a question writes"), question);
+
+    // The input schema describes the answers, and the reply's `needs` is part of its contract.
+    let input = input_schema_for::<InsertStepParams>();
+    assert_eq!(input.as_value()["$defs"]["BindingsParam"]["additionalProperties"], json!(false), "{}", input.as_value());
+    let output = output_schema_for::<StepInserted>();
+    let needs = output.as_value()["properties"].get("needs").cloned().unwrap_or_else(|| panic!("{}", output.as_value()));
+    assert!(conforms(output.as_value(), &needs, &json!([question])), "{needs}");
 }
