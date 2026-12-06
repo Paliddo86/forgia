@@ -71,26 +71,40 @@ pub(crate) struct Offer {
     bindings: Value,
     /// The questions this dialog asks, as the reply's `needs` states them.
     decisions: Vec<Value>,
-    /// One per decision: 0 leaves that text as it is, and `i + 1` picks `profiles[i]`.
+    /// One per decision: 0 leaves that row as it is, and `i + 1` picks the row's `i`th candidate.
     pub picks: Vec<usize>,
 }
 
 impl Offer {
     /// The answers the picks make, over what earlier answers state, as the import's `bindings`
-    /// object: `{texts: [{sketch, text, profile}]}`.
+    /// object: `{texts: [{sketch, text, profile}], threads: [{hole, designation, class, depth,
+    /// modeled}]}`.
     pub(crate) fn chosen_bindings(&self) -> Value {
         let mut texts: Vec<Value> = self.bindings.get("texts").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut threads: Vec<Value> = self.bindings.get("threads").and_then(Value::as_array).cloned().unwrap_or_default();
         for (decision, pick) in self.decisions.iter().zip(&self.picks) {
-            let Some((sketch, text, profiles)) = text_decision(decision) else { continue };
-            let Some(chosen) = pick.checked_sub(1).and_then(|index| profiles.get(index)) else { continue };
-            let Some(profile) = chosen.get("curves") else { continue };
-            texts.retain(|binding| {
-                binding.get("sketch").and_then(Value::as_str) != Some(sketch.as_str())
-                    || binding.get("text").and_then(Value::as_str) != Some(text.as_str())
-            });
-            texts.push(json!({ "sketch": sketch, "text": text, "profile": profile }));
+            if let Some((sketch, text, profiles)) = text_decision(decision) {
+                let Some(chosen) = pick.checked_sub(1).and_then(|index| profiles.get(index)) else { continue };
+                let Some(profile) = chosen.get("curves") else { continue };
+                texts.retain(|binding| {
+                    binding.get("sketch").and_then(Value::as_str) != Some(sketch.as_str())
+                        || binding.get("text").and_then(Value::as_str) != Some(text.as_str())
+                });
+                texts.push(json!({ "sketch": sketch, "text": text, "profile": profile }));
+                continue;
+            }
+            let Some((hole, candidates)) = thread_decision(decision) else { continue };
+            let Some(chosen) = pick.checked_sub(1).and_then(|index| candidates.get(index)) else { continue };
+            threads.retain(|binding| binding.get("hole").and_then(Value::as_str) != Some(hole.as_str()));
+            threads.push(json!({
+                "hole": hole,
+                "designation": chosen.get("designation"),
+                "class": chosen.get("class"),
+                "depth": chosen.get("depth"),
+                "modeled": false,
+            }));
         }
-        json!({ "texts": texts })
+        json!({ "texts": texts, "threads": threads })
     }
 }
 
@@ -103,6 +117,19 @@ fn text_decision(decision: &Value) -> Option<(String, String, Vec<Value>)> {
     let text = decision.get("text").and_then(|text| text.get("id")).and_then(Value::as_str)?.to_string();
     let profiles = decision.get("profiles").and_then(Value::as_array).cloned().unwrap_or_default();
     Some((sketch, text, profiles))
+}
+
+/// A thread decision's hole and the candidates a user can state for it, `None` for another kind of
+/// question. A candidate the file's own geometry already holds as a helical form is no choice: the
+/// binding states a cosmetic thread, so it is never offered.
+fn thread_decision(decision: &Value) -> Option<(String, Vec<Value>)> {
+    if decision.get("kind").and_then(Value::as_str) != Some("thread_on_hole") {
+        return None;
+    }
+    let hole = decision.get("hole").and_then(Value::as_str)?.to_string();
+    let candidates = decision.get("candidates").and_then(Value::as_array).cloned().unwrap_or_default();
+    let candidates = candidates.into_iter().filter(|candidate| candidate.get("modeled").and_then(Value::as_bool) != Some(true)).collect();
+    Some((hole, candidates))
 }
 
 /// Ask what the reply's `needs` names, unless the file was answered before. Nothing for a reply
@@ -133,7 +160,7 @@ pub(crate) fn offer(app: &mut SolveApp, path: &str, reply: &Value) {
 pub(crate) fn confirm(app: &mut SolveApp) {
     let Some(offer) = app.f3d_bindings.take() else { return };
     let bindings = offer.chosen_bindings();
-    let answered = bindings.get("texts").and_then(Value::as_array).is_some_and(|texts| !texts.is_empty());
+    let answered = ["texts", "threads"].into_iter().any(|key| bindings.get(key).and_then(Value::as_array).is_some_and(|stated| !stated.is_empty()));
     if !answered {
         remember(app, offer.digest.as_deref(), Answer::Leave);
         return;
@@ -196,11 +223,11 @@ pub(crate) fn rerun_params(path: &str, bindings: &Value) -> Value {
     json!({ "path": path, "history": "features", "bindings": bindings })
 }
 
-/// One row of the dialog: a text of the file and the loops its sketch offers, or a thread no
-/// answer can be stated for yet.
+/// One row of the dialog: a text of the file and the loops its sketch offers, or a hole and the
+/// threads the file states beside it.
 enum Row {
     Text { caption: String, options: Vec<String> },
-    Thread { caption: String },
+    Thread { caption: String, options: Vec<String> },
 }
 
 fn rows(offer: &Offer) -> Vec<Row> {
@@ -227,8 +254,22 @@ fn rows(offer: &Offer) -> Vec<Row> {
                 Row::Text { caption, options }
             }
             None => {
-                let hole = decision.get("hole").and_then(Value::as_str).unwrap_or_default();
-                Row::Thread { caption: tr!("ui.f3d_binding_thread", hole = hole) }
+                let (hole, candidates) = thread_decision(decision).unwrap_or_default();
+                let options = std::iter::once(tr!("ui.f3d_binding_thread_leave").to_string())
+                    .chain(candidates.iter().map(|candidate| {
+                        let designation = candidate.get("designation").and_then(Value::as_str).unwrap_or_default();
+                        let class = candidate
+                            .get("class")
+                            .and_then(Value::as_str)
+                            .map_or_else(|| tr!("ui.f3d_binding_thread_any_class").to_string(), str::to_string);
+                        let depth = candidate
+                            .get("depth")
+                            .and_then(Value::as_f64)
+                            .map_or_else(|| tr!("ui.f3d_binding_thread_through").to_string(), |depth| format!("{depth:.2}"));
+                        tr!("ui.f3d_binding_thread_candidate", designation = designation, class = class.as_str(), depth = depth.as_str())
+                    }))
+                    .collect();
+                Row::Thread { caption: tr!("ui.f3d_binding_thread", hole = hole.as_str()), options }
             }
         })
         .collect()
@@ -270,7 +311,18 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
                         let options: Vec<&str> = options.iter().map(String::as_str).collect();
                         crate::ui_kit::choice_row(ui, tr!("ui.f3d_binding_profile"), &format!("f3d_bindings:{index}"), &mut picks[index], &options);
                     }
-                    Row::Thread { caption } => {
+                    Row::Thread { caption, options } if options.len() > 1 => {
+                        crate::ui_kit::text(ui, caption, crate::ui_kit::Text::Report("thread", false));
+                        let options: Vec<&str> = options.iter().map(String::as_str).collect();
+                        crate::ui_kit::choice_row(
+                            ui,
+                            tr!("ui.f3d_binding_thread_choice"),
+                            &format!("f3d_bindings:{index}"),
+                            &mut picks[index],
+                            &options,
+                        );
+                    }
+                    Row::Thread { caption, .. } => {
                         crate::ui_kit::text(ui, caption, crate::ui_kit::Text::Note("thread"));
                     }
                 }

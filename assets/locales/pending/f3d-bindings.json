@@ -6,10 +6,15 @@
     "ui.f3d_binding_no_geometry": "no geometry this import draws",
     "ui.f3d_binding_profile": "Profile",
     "ui.f3d_binding_text": "“{text}” in {font}, {height} mm high",
-    "ui.f3d_binding_thread": "The thread on {hole} cannot be stated yet",
-    "ui.f3d_bindings_apply": "Import these profiles",
+    "ui.f3d_binding_thread": "The thread on {hole} is the file's, not the hole's",
+    "ui.f3d_binding_thread_any_class": "any class",
+    "ui.f3d_binding_thread_candidate": "{designation} · class {class} · {depth} mm deep",
+    "ui.f3d_binding_thread_choice": "Thread",
+    "ui.f3d_binding_thread_leave": "Leave the hole plain",
+    "ui.f3d_binding_thread_through": "through the hole",
+    "ui.f3d_bindings_apply": "Import with these choices",
     "ui.f3d_bindings_never": "Don't ask again",
-    "ui.f3d_bindings_title": "Answer the texts of the file",
-    "ui.f3d_bindings_why": "The file states its texts but not the profile each one is drawn into. Choose one for each text, or leave it as it is."
+    "ui.f3d_bindings_title": "Answer the file's open choices",
+    "ui.f3d_bindings_why": "The file states its texts but not the profile each one is drawn into, and states a thread beside a hole without putting it on the hole. Choose a profile for each text and a thread for each hole, or leave them as they are."
   }
 }

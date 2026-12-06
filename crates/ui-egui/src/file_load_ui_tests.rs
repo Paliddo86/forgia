@@ -2143,6 +2143,19 @@ fn f3d_bindings_reply() -> serde_json::Value {
     })
 }
 
+/// A `.f3d` import's reply whose history stopped at a hole the file states a thread beside, its
+/// candidate modelled (`true`) or cosmetic (`false`).
+fn f3d_thread_reply(modeled: bool) -> serde_json::Value {
+    json!({
+        "content_sha256": "b".repeat(64),
+        "needs": [{
+            "kind": "thread_on_hole",
+            "hole": "Foratura 1",
+            "candidates": [{"designation": "M6x1", "class": "6H", "depth": 7.4, "modeled": modeled}]
+        }]
+    })
+}
+
 /// A reply that names no question: the file leaves nothing open.
 #[test]
 fn f3d_bindings_ask_nothing_for_a_reply_without_needs() {
@@ -2183,6 +2196,50 @@ fn f3d_bindings_ask_a_text_and_confirm_it_with_the_chosen_profile() {
     let (said, _, is_error) = w.app.status.as_ref().expect("the import runs again");
     assert!(said.contains("part.f3d"), "the import that brought the file in ran again: {said}");
     assert!(*is_error, "there is no file at that path: {said}");
+}
+
+/// A reply with a cosmetic thread beside a hole opens the dialog, and confirming it runs the import
+/// again with the thread the row picked as a binding.
+#[test]
+fn f3d_bindings_offer_a_thread_and_confirm_it() {
+    let mut w = Win::new();
+    let path = "/nonexistent/f3d-bindings/thread.f3d";
+    crate::f3d_bindings::offer(&mut w.app, path, &f3d_thread_reply(false));
+    assert!(w.app.f3d_bindings.is_some(), "a thread beside a hole opens the dialog");
+    w.frame(vec![]);
+    assert!(crate::scenario::handle_at("f3d_bindings:apply").is_some(), "the dialog is shown");
+    // The candidate is picked, as the dialog's row chooses it: 0 leaves the hole plain.
+    let offer = w.app.f3d_bindings.as_mut().expect("the offer waits");
+    offer.picks[0] = 1;
+    let bindings = offer.chosen_bindings();
+    assert_eq!(bindings["threads"], json!([{"hole": "Foratura 1", "designation": "M6x1", "class": "6H", "depth": 7.4, "modeled": false}]));
+    assert_eq!(bindings["texts"], json!([]), "a thread states no text");
+    let params = crate::f3d_bindings::rerun_params(path, &bindings);
+    assert_eq!(params["bindings"]["threads"][0]["designation"], "M6x1");
+    assert_eq!(params["bindings"]["threads"][0]["hole"], "Foratura 1");
+    w.app.status = None;
+    crate::f3d_bindings::confirm(&mut w.app);
+    assert!(w.app.f3d_bindings.is_none(), "the answer closes the dialog");
+    let (said, _, is_error) = w.app.status.as_ref().expect("the import runs again");
+    assert!(said.contains("thread.f3d"), "the import that brought the file in ran again: {said}");
+    assert!(*is_error, "there is no file at that path: {said}");
+    assert!(w.app.f3d_bindings_answers.get(&"b".repeat(64)).is_none(), "an answered import is remembered as its bindings only once it rebuilds");
+}
+
+/// A candidate the file's own geometry already holds as a helical form is no choice: the row offers
+/// nothing to pick, and no binding states a modelled thread.
+#[test]
+fn f3d_bindings_a_modelled_candidate_is_not_offered() {
+    let mut w = Win::new();
+    crate::f3d_bindings::offer(&mut w.app, "/nonexistent/f3d-bindings/thread.f3d", &f3d_thread_reply(true));
+    assert!(w.app.f3d_bindings.is_some(), "the hole is still asked about, to be left plain");
+    w.frame(vec![]);
+    let offer = w.app.f3d_bindings.as_mut().expect("the offer waits");
+    assert_eq!(offer.picks[0], 0, "the row starts at \"leave the hole plain\"");
+    // A pick of the first candidate, which is not offered: nothing is stated for the hole.
+    offer.picks[0] = 1;
+    let bindings = offer.chosen_bindings();
+    assert_eq!(bindings["threads"], json!([]));
 }
 
 /// A file answered before is not asked again: "Don't ask again" leaves its bodies, and the
