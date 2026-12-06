@@ -1576,6 +1576,16 @@ pub(crate) fn project_parameter_design_with_edge_identities(
             features.push(feature?);
             Ok::<_, CodecError>(features)
         })?;
+    // SolidCraft: the thread a file keeps beside its hole is written onto that hole, so an import
+    // can state it as a candidate a user chooses instead of a thread the hole does not state.
+    attach_thread_candidates(
+        &mut features,
+        scopes,
+        owners,
+        native,
+        &scope_ids,
+        &source_ordinals,
+    )?;
     let scope_history = ScopeHistoryGraph::new(
         scopes,
         body_bindings,
@@ -1976,6 +1986,143 @@ pub(crate) fn project_parameter_design_with_edge_identities(
         unruled_flange_thicknesses: unruled_flange_thicknesses.get(),
         projection_losses,
     })
+}
+
+/// SolidCraft: the thread a file keeps beside its hole. A `Thread` scope is no timeline item, so the
+/// neutral design never states it as a feature of its own, and a hole's own construction states no
+/// specification: what the scope states is written onto the hole it names as source properties,
+/// which the neutral definition does not consume, so an import can ask a user which thread the hole
+/// carries rather than state a link the file never puts on the hole. The compact forms name the hole
+/// they belong to; every other form takes the one `Hole` scope whose reference members name the
+/// `Thread` scope's record, and only when exactly one `Hole` scope does.
+fn attach_thread_candidates(
+    features: &mut [cadmpeg_ir::features::Feature],
+    scopes: &[DesignParameterScope],
+    owners: &[DesignParameterOwner],
+    native: &[DesignParameter],
+    scope_ids: &HashMap<(&str, u32), cadmpeg_ir::features::FeatureId>,
+    source_ordinals: &HashMap<(&str, u32), u64>,
+) -> Result<(), CodecError> {
+    use crate::records::feature::thread::DesignThreadForm;
+    let mut attached = HashMap::<cadmpeg_ir::features::FeatureId, usize>::new();
+    for scope in scopes
+        .iter()
+        .filter(|scope| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Thread)
+    {
+        let stream = native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM);
+        if source_ordinals.contains_key(&(stream, scope.record_index)) {
+            continue;
+        }
+        let Some(construction) = scope.thread_construction() else {
+            continue;
+        };
+        let hole_record_index = match construction.form {
+            DesignThreadForm::Compact(Some(hole)) | DesignThreadForm::CompactExtended(hole) => {
+                hole.value.get()
+            }
+            _ => {
+                let Some(hole_scope) = hole_scope_of_thread(scopes, stream, scope.record_index) else {
+                    continue;
+                };
+                hole_scope.record_index
+            }
+        };
+        let Some(hole_id) = scope_ids.get(&(stream, hole_record_index)) else {
+            continue;
+        };
+        let Some(feature) = features.iter_mut().find(|feature| {
+            &feature.id == hole_id
+                && matches!(
+                    feature.evaluation.definition(),
+                    cadmpeg_ir::features::FeatureDefinition::Operation(
+                        cadmpeg_ir::features::FeatureOperation::Hole { .. }
+                    )
+                )
+        }) else {
+            continue;
+        };
+        let ordinal = {
+            let next = attached.entry(hole_id.clone()).or_insert(0);
+            let ordinal = *next;
+            *next = next.saturating_add(1);
+            ordinal
+        };
+        let full_length = construction
+            .extended
+            .as_ref()
+            .and_then(|extended| extended.full_length)
+            == Some(true);
+        let depth = if full_length {
+            None
+        } else {
+            owners
+                .iter()
+                .find(|owner| {
+                    native_stream(owner.id()) == Some(stream)
+                        && owner.scope_record_index() == scope.record_index
+                        && owner.local_ordinal() == 1
+                })
+                .and_then(|owner| {
+                    native.iter().find(|parameter| {
+                        native_stream(&parameter.id) == Some(stream)
+                            && parameter.record_index == owner.parameter_record_index()
+                    })
+                })
+                .and_then(design_length)
+                .map(|length| length.get())
+        };
+        let mut stated = vec![(
+            "designation".to_owned(),
+            construction.designation.as_str().to_owned(),
+        )];
+        if let Some(class) = construction
+            .extended
+            .as_ref()
+            .map(|extended| extended.class.clone())
+        {
+            stated.push(("class".to_owned(), class));
+        }
+        if let Some(depth) = depth {
+            stated.push(("depth".to_owned(), format!("{depth}")));
+        }
+        stated.push((
+            "modeled".to_owned(),
+            construction
+                .extended
+                .as_ref()
+                .is_some_and(|extended| extended.modeled)
+                .to_string(),
+        ));
+        for (field, value) in stated {
+            let key = cadmpeg_core::text::NonBlankString::new(format!(
+                "thread:{ordinal}:{field}"
+            ))
+            .ok_or_else(|| CodecError::malformed("thread candidate property key is blank"))?;
+            feature.source_properties.insert(key, value);
+        }
+    }
+    Ok(())
+}
+
+/// SolidCraft: the hole a file pairs with a thread scope it does not point at. A thread kept as its
+/// own scope names the hole in the hole's reference table instead of in its own construction, so the
+/// pairing is stated only by that table: exactly one `Hole` scope of the same stream names the
+/// thread. Any other count states no pairing, so no candidate is offered.
+fn hole_scope_of_thread<'a>(
+    scopes: &'a [DesignParameterScope],
+    stream: &str,
+    thread_record: u32,
+) -> Option<&'a DesignParameterScope> {
+    let mut named = scopes.iter().filter(|scope| {
+        scope.kind() == crate::records::feature::scope::DesignFeatureKind::Hole
+            && native_stream(&scope.id) == Some(stream)
+            && scope
+                .reference_members()
+                .values()
+                .any(|member| *member == thread_record)
+    });
+    let hole = named.next()?;
+    named.next().is_none().then_some(hole)
 }
 
 fn project_solid_primitive(
