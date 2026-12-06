@@ -11,12 +11,14 @@ use super::asm::testdata::{
     HistoryBody, UNITS, blend_without_stored_blob, cone_blob, cube_blob, cylinder_blob, history_blob, revolution_blob, sphere_blob, torus_blob,
     truncated, worked_example_states,
 };
+use super::bindings::{F3dBindings, F3dDecision, F3dTextCandidate, ProfileCandidate, TextBinding};
 use super::brep::{Body, Surface};
 use super::design::appearance::MapKind;
 use super::design::writer::DesignWriter;
 use super::timeline::{
     F3dCurveGeometry, F3dCurveKind, F3dFeatureDefinition, F3dFeatureKind, F3dFeatureStatus, F3dHoleKind, F3dHolePoints, F3dHoleTermination,
-    F3dProfileSel, F3dSketch, MAX_CONSTRAINTS, MAX_CURVES, MAX_FEATURES, MAX_PARAMETERS, MAX_SKETCHES, f3d_timeline, over_limit,
+    F3dProfileSel, F3dSketch, F3dTextAlign, F3dTextVAlign, MAX_CONSTRAINTS, MAX_CURVES, MAX_FEATURES, MAX_PARAMETERS, MAX_SKETCHES, f3d_timeline,
+    over_limit,
 };
 use super::timeline_report::{timeline_counts, timeline_report};
 use super::{f3d_bodies, f3d_to_step, is_f3d_path};
@@ -1058,6 +1060,176 @@ fn f3d_features_of(timeline: &super::timeline::F3dTimeline, reference: &[crate::
     }
 }
 
+/// A history of one square sketch that states a text as well, and one extrude that sweeps the
+/// profile the file states: the loop the text is drawn into, once a user says which one it is. The
+/// text is one letter, so the profile it draws is one region and the body it makes is one body.
+fn text_history() -> (super::timeline::F3dTimeline, crate::F3dMetric) {
+    let (mut timeline, reference) = square_history();
+    timeline.sketches[0].curves.push(text_curve("t1", "I"));
+    (timeline, reference)
+}
+
+/// One text of a sketch, as the file states it: `words` set five millimetres high, two millimetres
+/// along the sketch's u axis and three along its v, in a font family no computer has — so the letters
+/// are the built-in font's, and the test says the same thing everywhere.
+fn text_curve(id: &str, words: &str) -> super::timeline::F3dCurve {
+    use super::timeline::{F3dCurve, F3dFontWeight, F3dTextPlacement};
+    F3dCurve {
+        id: id.to_string(),
+        kind: F3dCurveKind::Text,
+        construction: false,
+        geometry: Some(F3dCurveGeometry::Text {
+            text: words.to_string(),
+            font_family: "F3d No Such Face".to_string(),
+            font_weight: F3dFontWeight::Regular,
+            height: 5.0,
+            width_factor: None,
+            placement: Some(F3dTextPlacement { anchor: [2.0, 3.0], rotation: 0.0 }),
+            horizontal_alignment: Some(F3dTextAlign::Left),
+            vertical_alignment: Some(F3dTextVAlign::Bottom),
+        }),
+    }
+}
+
+/// The answer that says the text of the square's sketch draws the square's own loop.
+fn square_text_binding(timeline: &super::timeline::F3dTimeline) -> super::bindings::F3dBindings {
+    super::bindings::F3dBindings {
+        texts: vec![super::bindings::TextBinding {
+            sketch: timeline.sketches[0].id.clone(),
+            text: "t1".to_string(),
+            profile: (0..4).map(|i| format!("c{i}")).collect(),
+        }],
+        threads: Vec::new(),
+    }
+}
+
+/// A history with no text in it asks nothing: the questions a refusal states are the ones the file
+/// itself leaves open, and a history of lines leaves none.
+#[test]
+fn f3d_a_history_with_no_text_asks_nothing() {
+    let (timeline, reference) = square_history();
+    let wrong = crate::F3dMetric { volume: 1200.0, ..reference.clone() };
+    let refusal = crate::f3d_native_design(&timeline, &[wrong]).expect_err("a body that does not measure up is refused");
+    assert!(refusal.needs.is_empty(), "{:?}", refusal.needs);
+}
+
+/// A text the file states and no binding answers is a question, never a guess: the refusal states the
+/// text as the file states it and the loops of its sketch, each with the box its curves bound, and the
+/// sketch stops for the same reason it always has.
+#[test]
+fn f3d_a_text_with_no_binding_is_a_question() {
+    let (timeline, reference) = text_history();
+    let refusal = crate::f3d_native_design(&timeline, std::slice::from_ref(&reference)).expect_err("a text with no profile stops the sketch");
+    assert!(refusal.reasons.iter().any(|reason| reason.contains("a text curve has no geometry this import draws")), "{:?}", refusal.reasons);
+    assert_eq!(
+        refusal.needs,
+        vec![F3dDecision::TextProfile {
+            sketch: timeline.sketches[0].id.clone(),
+            text: F3dTextCandidate {
+                id: "t1".to_string(),
+                text: "I".to_string(),
+                font: "F3d No Such Face".to_string(),
+                height: 5.0,
+                angle: 0.0,
+                bold: false,
+                horizontal_alignment: Some(F3dTextAlign::Left),
+                vertical_alignment: Some(F3dTextVAlign::Bottom),
+                frame: None,
+            },
+            profiles: vec![ProfileCandidate { curves: (0..4).map(|i| format!("c{i}")).collect(), bbox: Some([0.0, 0.0, 10.0, 10.0]) }],
+        }]
+    );
+}
+
+/// A binding that says which loop a text draws is taken: the letters become a text link of the
+/// sketch, set in the words, font, height and style the file states, and the profile the extrude
+/// sweeps is those letters as regions — never the plain curves that bound them.
+#[test]
+fn f3d_a_bound_text_is_drawn_and_swept_as_its_letters() {
+    use solidcraft_doc::sketch::{LinkSource, TextVerticalAlign};
+    let (timeline, reference) = text_history();
+    let bindings = square_text_binding(&timeline);
+    // The letters are the part now, not the square: measured once with the square as the reference,
+    // which the letters cannot be, and then checked against itself.
+    let refusal =
+        super::bindings::f3d_native_design_with(&timeline, std::slice::from_ref(&reference), &bindings).expect_err("the letters are not the square");
+    assert!(refusal.needs.is_empty(), "an answered text asks nothing: {:?}", refusal.needs);
+    let letters = refusal
+        .features
+        .iter()
+        .find(|feature| feature.name == "Extrude 1")
+        .and_then(|feature| feature.body.clone())
+        .expect("the letters sweep a body");
+    let native = super::bindings::f3d_native_design_with(&timeline, std::slice::from_ref(&letters), &bindings).expect("the letters rebuild");
+
+    let solidcraft_doc::FeatureKind::Sketch { sketch, .. } = &native.doc.features[0].kind else { panic!("the first feature is the sketch") };
+    let link = sketch.links.iter().find(|link| matches!(&link.source, LinkSource::Text { .. })).expect("the text is a link of the sketch");
+    match &link.source {
+        LinkSource::Text { text, at, height, angle, font, style, .. } => {
+            assert_eq!(text, "I");
+            assert_eq!(font.as_deref(), Some("F3d No Such Face"));
+            assert!((height - 5.0).abs() < 1e-12, "{height}");
+            assert!((at.x - 2.0).abs() < 1e-12 && (at.y - 3.0).abs() < 1e-12, "{at:?}");
+            assert!(*angle == 0.0, "{angle}");
+            assert_eq!(style.vertical_align, TextVerticalAlign::Bottom);
+            assert!(!style.bold && !style.italic);
+        }
+        other => panic!("a text, not {other:?}"),
+    }
+    let solidcraft_doc::FeatureKind::Extrude { profiles, .. } = &native.doc.features[1].kind else { panic!("the second feature is the extrude") };
+    assert_eq!(
+        profiles,
+        &solidcraft_doc::ProfileSel::TextRegions { links: vec![link.id.clone()] },
+        "the letters are the profile, not the curves that bound them"
+    );
+}
+
+/// A binding that does not reproduce the file is refused like any other difference, and a text a
+/// binding answers is never asked about again: the question comes once. What the file states in a
+/// weight this import does not draw is refused by name rather than approximated.
+#[test]
+fn f3d_a_failed_binding_is_refused_and_never_asks_again() {
+    use super::timeline::F3dFontWeight;
+    let (timeline, reference) = text_history();
+    let bindings = square_text_binding(&timeline);
+    let refusal = super::bindings::f3d_native_design_with(&timeline, std::slice::from_ref(&reference), &bindings)
+        .expect_err("the letters the binding makes are not the square");
+    assert!(refusal.needs.is_empty(), "a binding that answers is not asked again: {:?}", refusal.needs);
+    assert!(refusal.reasons.iter().any(|reason| reason.contains("its volume is")), "{:?}", refusal.reasons);
+
+    // A medium weight is no regular and no bold: the file states what this import does not draw.
+    let (mut medium, reference) = text_history();
+    let Some(F3dCurveGeometry::Text { font_weight, .. }) = &mut medium.sketches[0].curves[4].geometry else { panic!("the fifth curve is the text") };
+    *font_weight = F3dFontWeight::Medium;
+    let refusal =
+        super::bindings::f3d_native_design_with(&medium, std::slice::from_ref(&reference), &bindings).expect_err("a medium weight is not drawn");
+    assert!(refusal.needs.is_empty(), "{:?}", refusal.needs);
+    assert!(refusal.reasons.iter().any(|reason| reason.contains("weight 500")), "{:?}", refusal.reasons);
+}
+
+/// Every text the file states is a question of its own: two texts of one sketch ask twice, each with
+/// the text it names and the loops of that sketch.
+#[test]
+fn f3d_every_text_is_a_question_of_its_own() {
+    let (mut timeline, reference) = text_history();
+    timeline.sketches[0].curves.push(text_curve("t2", "AB"));
+    let refusal = crate::f3d_native_design(&timeline, std::slice::from_ref(&reference)).expect_err("both texts stop the sketch");
+    let asked: Vec<&str> = refusal
+        .needs
+        .iter()
+        .filter_map(|decision| match decision {
+            F3dDecision::TextProfile { text, .. } => Some(text.id.as_str()),
+            F3dDecision::ThreadOnHole { .. } => None,
+        })
+        .collect();
+    assert_eq!(asked, vec!["t1", "t2"]);
+    assert!(
+        refusal.needs.iter().all(|decision| matches!(decision, F3dDecision::TextProfile { profiles, .. } if profiles.len() == 1)),
+        "{:?}",
+        refusal.needs
+    );
+}
+
 /// A copy of `timeline` with one parameter's expression stated again, and its number with it.
 fn f3d_with_parameter(timeline: &super::timeline::F3dTimeline, name: &str, expression: &str) -> super::timeline::F3dTimeline {
     let mut changed = timeline.clone();
@@ -1161,10 +1333,12 @@ fn f3d_native_portachiavi() {
 /// 25,850.709 mm³ in 150 faces, where a cube cut by the sketches' outlines alone would lose a
 /// millimetre layer per face.
 ///
-/// The decode states the text and no geometry for it, so the sketch cannot be drawn and the whole
-/// history is refused — which is what this test holds: the case is open until the glyph outlines
-/// this file carries are drawn. The measurement of the file's own body stays the expectation the
-/// rebuild has to reach, so it is what the reference is checked for.
+/// The file never says which profile a text is, so the history stops and states the five texts it
+/// leaves open, one question per sketch. Answered — each text drawing the loop its own sketch's
+/// profile names — the history builds, but not into the file's part: 25,177.863 mm³ against the
+/// file's 25,850.709, because the text is declared 20 mm high and the ink that renders is 1,822 mm²
+/// where the body removed 1,149. The declared size is not the one that cut this body, so this case
+/// stays open and the test says nothing about what the answers build.
 #[test]
 #[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
 fn f3d_a_text_entity_stops_the_history() {
@@ -1174,18 +1348,11 @@ fn f3d_a_text_entity_stops_the_history() {
     let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
     // The variable names one file at a time, and the batch that runs the other tests hands it
     // portachiavi: a file with no text entity in it is one this test says nothing about.
-    let first_text = timeline
-        .features
-        .iter()
-        .filter_map(|feature| match &feature.definition {
-            F3dFeatureDefinition::Sketch { sketch } => timeline.sketches.iter().find(|candidate| candidate.id == *sketch),
-            _ => None,
-        })
-        .find(|sketch| sketch.curves.iter().any(|curve| curve.kind == F3dCurveKind::Text));
-    let Some(text_sketch) = first_text else {
+    let holds_a_text = timeline.sketches.iter().any(|sketch| sketch.curves.iter().any(|curve| curve.kind == F3dCurveKind::Text));
+    if !holds_a_text {
         println!("{path} holds no text entity: this test reads Cubo Orbita.f3d");
         return;
-    };
+    }
 
     // What the file's own body map selects: the body the history has to rebuild into.
     let reference = f3d_step_bodies(&bytes, &path);
@@ -1197,10 +1364,104 @@ fn f3d_a_text_entity_stops_the_history() {
     assert_eq!(file.faces, 150, "{file:?}");
     assert!(file.closed, "{file:?}");
 
-    let refusal = crate::f3d_native_design(&timeline, &reference).expect_err("the text curve has no geometry to draw");
+    // Without an answer the history stops, and the refusal states every text the file leaves open:
+    // one question per sketch, each with the loops of its sketch.
+    let refusal = crate::f3d_native_design(&timeline, &reference).expect_err("a text with no profile stops the history");
     print!("{}", refusal.report());
-    let stated = format!("{}: a text curve has no geometry this import draws", text_sketch.name);
-    assert!(refusal.reasons.iter().any(|reason| reason.contains(stated.as_str())), "{:?}", refusal.reasons);
+    assert_eq!(refusal.needs.len(), 5, "{:?}", refusal.needs);
+    for decision in &refusal.needs {
+        let F3dDecision::TextProfile { text, profiles, .. } = decision else { panic!("a text asks which profile it is: {decision:?}") };
+        assert!(!profiles.is_empty(), "the loops of the sketch the text {:?} is in: {decision:?}", text.text);
+    }
+
+    // What the answers build is deliberately not asserted: measured, each text drawing the loop its
+    // sketch's own profile names builds 25,177.863 mm³ in 114 faces against the file's 25,850.709, and
+    // the font draws 1,822.1 mm² of ink where the body removed 1,149.3, so the size the file declares
+    // for these letters is not the one that cut this body. The case stays open.
+}
+
+/// A part cut by the letters of a text — `text-small-cut.f3d`, and the same part whose text names a
+/// font family `text-small-cut-arial.f3d`: a plate, then the text's letters cut into it.
+///
+/// The file states the text and the loop its profile names, and never that the one is the other: the
+/// reader asks which loop the letters are, the binding answers with the loop the file states, and the
+/// letters SolidCraft draws cut the part the file's body measures. Without the answer the history
+/// stops on that one question.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_native_a_bound_text_cuts_its_letters() {
+    // `SOLIDCRAFT_F3D="text-small-cut.f3d" cargo test -p solidcraft-io -- --ignored --nocapture f3d_native_a_bound_text_cuts_its_letters`.
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    // What the file's own body map selects: the body the history has to rebuild into.
+    let reference = f3d_step_bodies(&bytes, &path);
+    for body in &reference {
+        println!("file body: {:.3} mm³, {:.3} mm², {} faces, closed {}", body.volume, body.area, body.faces, body.closed);
+    }
+    // The two files of the plan: the same part, its letters set in the font the file names and in the
+    // one it names with `arial`.
+    let arial = path.to_lowercase().contains("arial");
+    let expected = if arial { 8975.050 } else { 8973.805 };
+    let file = reference.iter().max_by(|a, b| a.volume.total_cmp(&b.volume)).expect("the file's body map names a body");
+    assert!(rel(file.volume, expected) <= 1e-5, "{file:?}");
+    assert_eq!(file.faces, 22, "{file:?}");
+    assert!(file.closed, "{file:?}");
+
+    // No answer: the reader states the text and the loops of its sketch, and the history stops there.
+    let refusal = crate::f3d_native_design(&timeline, &reference).expect_err("a text with no profile stops the history");
+    assert_eq!(refusal.needs.len(), 1, "{:?}", refusal.needs);
+    let F3dDecision::TextProfile { sketch, text, profiles } = &refusal.needs[0] else { panic!("a text asks which profile it is") };
+    println!(
+        "text {:?} in {sketch}: font {:?}, height {}, angle {}, bold {}, align {:?}/{:?}, frame {:?}, {} candidate loop(s)",
+        text.text,
+        text.font,
+        text.height,
+        text.angle,
+        text.bold,
+        text.horizontal_alignment,
+        text.vertical_alignment,
+        text.frame,
+        profiles.len()
+    );
+    for profile in profiles {
+        println!("  loop {:?} at {:?}", profile.curves, profile.bbox);
+    }
+    assert_eq!(profiles.len(), 1, "the file's own profile list holds one loop for the text");
+
+    // The answer: the loop the file's own profile names is the one the letters are drawn into.
+    let bindings = F3dBindings {
+        texts: vec![TextBinding { sketch: sketch.clone(), text: text.id.clone(), profile: profiles[0].curves.clone() }],
+        threads: Vec::new(),
+    };
+    match super::bindings::f3d_native_design_with(&timeline, &reference, &bindings) {
+        Ok(native) => {
+            for warning in &native.warnings {
+                println!("warning: {warning}");
+            }
+            let body = native.bodies.iter().max_by(|a, b| a.volume.total_cmp(&b.volume)).expect("the history ends with a body");
+            println!("rebuilt body: {:.3} mm³, {:.3} mm², {} faces, closed {}", body.volume, body.area, body.faces, body.closed);
+            println!("centre of mass: {:?}", body.centroid);
+            // The letters are set in the font the file names, and what is left between the two parts is
+            // the font face drawing the glyph, not where the letters stand: the rebuild's own tolerance
+            // is what holds them together (a thousandth of the volume, a hundredth of a millimetre).
+            body.check_against(file).expect("the letters cut the file's part");
+            assert_eq!(body.faces, 22, "{body:?}");
+            assert!(body.closed, "{body:?}");
+        }
+        Err(refusal) => {
+            print!("{}", refusal.report());
+            for feature in &refusal.features {
+                if let Some(body) = &feature.body {
+                    println!(
+                        "  {}: {:.3} mm³, {} faces, closed {}, box {:?}…{:?}, centre {:?}",
+                        feature.name, body.volume, body.faces, body.closed, body.bbox_min, body.bbox_max, body.centroid
+                    );
+                }
+            }
+            panic!("the letters the binding names do not cut the file's part: {:?}", refusal.reasons);
+        }
+    }
 }
 
 /// A parameter drives the feature the file gives it to: `d3` is the distance of `Extrude 1`, so

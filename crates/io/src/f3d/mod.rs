@@ -20,6 +20,7 @@
 //! `core/f3d-design` (see `ATTRIBUTION.md`).
 
 pub mod asm;
+pub mod bindings;
 pub mod brep;
 pub mod container;
 pub mod convert;

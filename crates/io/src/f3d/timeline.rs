@@ -29,7 +29,10 @@ use cadmpeg_ir::features::{
 };
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, PositiveLength, PositiveReal};
-use cadmpeg_ir::sketches::{OrderedMajorRadius, ReferenceLineDirection, SketchGeometryDefinition, SketchId, SketchPlacement};
+use cadmpeg_ir::sketches::{
+    OrderedMajorRadius, ReferenceLineDirection, SketchFontWeight, SketchGeometryDefinition, SketchId, SketchPlacement, SketchTextHorizontalAlignment,
+    SketchTextVerticalAlignment,
+};
 use cadmpeg_ir::units::FinitePoint2;
 
 /// The solved sketch geometry the neutral model admits: finite coordinates, positive radii, and
@@ -192,6 +195,28 @@ pub enum F3dCurveGeometry {
         knots: Vec<f64>,
         poles: Vec<F3dPole>,
     },
+    /// Text the file states in the sketch's coordinates. The file states the words and how they are
+    /// set, never the outlines they make: those are drawn from this, and only once a user has said
+    /// which profile of the sketch the text is ([`super::bindings`]).
+    Text {
+        /// The words, as the file states them.
+        text: String,
+        /// The font family the file names, which this import hands to the font reader as it stands
+        /// (a family name or a font file).
+        font_family: String,
+        /// The weight the file sets the text in.
+        font_weight: F3dFontWeight,
+        /// The capital height, in millimetres.
+        height: f64,
+        /// How much wider than its font the text is set, where the file states it.
+        width_factor: Option<f64>,
+        /// Where the text sits and the way it is turned, where the file states it.
+        placement: Option<F3dTextPlacement>,
+        /// Where the text's lines sit against their anchor, where the file states it.
+        horizontal_alignment: Option<F3dTextAlign>,
+        /// Where the text's block sits against its anchor, where the file states it.
+        vertical_alignment: Option<F3dTextVAlign>,
+    },
 }
 
 /// One control point of a NURBS curve, with its rational weight.
@@ -199,6 +224,55 @@ pub enum F3dCurveGeometry {
 pub struct F3dPole {
     pub at: [f64; 2],
     pub weight: f64,
+}
+
+/// Where a text is placed in its sketch and the way it is turned.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct F3dTextPlacement {
+    /// The point the text is placed about, in the sketch's own millimetres.
+    pub anchor: [f64; 2],
+    /// Counter-clockwise rotation from the sketch's u axis, in radians.
+    pub rotation: f64,
+}
+
+/// The weight a text is set in, as the file states it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum F3dFontWeight {
+    Regular,
+    Medium,
+    Bold,
+}
+
+impl F3dFontWeight {
+    /// The number the neutral model states the weight with: 400 for a regular face, 500 for a
+    /// medium one, 750 for a bold one.
+    pub fn weight(self) -> u32 {
+        match self {
+            Self::Regular => 400,
+            Self::Medium => 500,
+            Self::Bold => 750,
+        }
+    }
+}
+
+/// Where each line of a text sits against its anchor, as the file states it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum F3dTextAlign {
+    Left,
+    Center,
+    Right,
+    /// An alignment of the source's own, by its number, which this import does not draw.
+    Native(u32),
+}
+
+/// Where a text's block of lines sits against its anchor, as the file states it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum F3dTextVAlign {
+    Top,
+    Middle,
+    Bottom,
+    /// An alignment of the source's own, by its number, which this import does not draw.
+    Native(u32),
 }
 
 /// What a sketch curve is, as the neutral model states it.
@@ -829,9 +903,51 @@ fn curve_of(definition: &SolvedGeometry) -> (F3dCurveKind, Option<F3dCurveGeomet
         SketchGeometryDefinition::Hyperbola { .. } => (F3dCurveKind::Hyperbola, None),
         SketchGeometryDefinition::Parabola { .. } => (F3dCurveKind::Parabola, None),
         SketchGeometryDefinition::Nurbs { curve } => (F3dCurveKind::Nurbs, Some(nurbs_of(curve))),
-        SketchGeometryDefinition::Text { .. } => (F3dCurveKind::Text, None),
+        SketchGeometryDefinition::Text {
+            text,
+            font_family,
+            font_weight,
+            height,
+            width_factor,
+            placement,
+            horizontal_alignment,
+            vertical_alignment,
+        } => (
+            F3dCurveKind::Text,
+            Some(F3dCurveGeometry::Text {
+                text: text.as_str().to_string(),
+                font_family: font_family.as_str().to_string(),
+                font_weight: font_weight_of(*font_weight),
+                height: height.get(),
+                width_factor: width_factor.as_ref().map(|width| width.get()),
+                placement: placement
+                    .as_ref()
+                    .map(|placement| F3dTextPlacement { anchor: uv(&placement.anchor.get()), rotation: placement.rotation.get() }),
+                horizontal_alignment: horizontal_alignment.map(|align| match align {
+                    SketchTextHorizontalAlignment::Left => F3dTextAlign::Left,
+                    SketchTextHorizontalAlignment::Center => F3dTextAlign::Center,
+                    SketchTextHorizontalAlignment::Right => F3dTextAlign::Right,
+                    SketchTextHorizontalAlignment::Native(number) => F3dTextAlign::Native(number),
+                }),
+                vertical_alignment: vertical_alignment.map(|align| match align {
+                    SketchTextVerticalAlignment::Top => F3dTextVAlign::Top,
+                    SketchTextVerticalAlignment::Middle => F3dTextVAlign::Middle,
+                    SketchTextVerticalAlignment::Bottom => F3dTextVAlign::Bottom,
+                    SketchTextVerticalAlignment::Native(number) => F3dTextVAlign::Native(number),
+                }),
+            }),
+        ),
         SketchGeometryDefinition::ExternalReference { .. } => (F3dCurveKind::ExternalReference, None),
         SketchGeometryDefinition::Native { native_kind } => (F3dCurveKind::Native(native_kind.to_string()), None),
+    }
+}
+
+/// The weight a text is set in, as the neutral model states it.
+fn font_weight_of(weight: SketchFontWeight) -> F3dFontWeight {
+    match weight {
+        SketchFontWeight::Regular => F3dFontWeight::Regular,
+        SketchFontWeight::Medium => F3dFontWeight::Medium,
+        SketchFontWeight::Bold => F3dFontWeight::Bold,
     }
 }
 

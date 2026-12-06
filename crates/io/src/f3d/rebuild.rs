@@ -29,11 +29,13 @@ use solidcraft_doc::{
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::api::record::{Plane, Vec2, Vec3};
 use solidcraft_kernel::measure;
+use solidcraft_sketch::{LinkKind, LinkSource, TextAlign, TextStyle, TextVerticalAlign};
 
+use super::bindings::{BoundText, F3dBindings, F3dDecision};
 use super::timeline::{
-    F3dCurveGeometry, F3dCurveSide, F3dEdgeSel, F3dExtrude, F3dFeatureDefinition, F3dFilletStyle, F3dHoleKind, F3dHolePlacement, F3dHolePoints,
-    F3dHoleTermination, F3dLoop, F3dOperation, F3dPlane, F3dProfileSel, F3dSidedCurve, F3dSketch, F3dTermination, F3dThreadHand, F3dThreadSel,
-    F3dTimeline,
+    F3dCurve, F3dCurveGeometry, F3dCurveSide, F3dEdgeSel, F3dExtrude, F3dFeatureDefinition, F3dFilletStyle, F3dFontWeight, F3dHoleKind,
+    F3dHolePlacement, F3dHolePoints, F3dHoleTermination, F3dLoop, F3dOperation, F3dPlane, F3dProfileSel, F3dSidedCurve, F3dSketch, F3dTermination,
+    F3dTextAlign, F3dTextVAlign, F3dThreadHand, F3dThreadSel, F3dTimeline,
 };
 use crate::native_cad::{Ctx, KEPT, Locus, Role, admit};
 
@@ -63,6 +65,9 @@ pub struct F3dRebuildRefusal {
     pub features: Vec<F3dRebuiltFeature>,
     /// Why it was refused, one line each.
     pub reasons: Vec<String>,
+    /// What the file leaves open and this rebuild needs a user to state, one per thing: empty unless
+    /// the history stopped on a text whose profile no binding answers.
+    pub needs: Vec<F3dDecision>,
 }
 
 impl F3dRebuildRefusal {
@@ -166,23 +171,34 @@ impl F3dMetric {
 }
 
 /// Rebuild a decoded history as a [`Document`], and check the body it ends with against the body the
-/// file's own body map selects (`reference`, measured by the caller from the file's geometry).
+/// file's own body map selects (`reference`, measured by the caller from the file's geometry), with
+/// no [`F3dBindings`]: every question the file leaves open is still open.
 ///
 /// `Ok` only when **every** feature built and the body measures up to the reference (see
 /// [`F3dMetric::check_against`]). Anything else — a family this import does not make, a profile it
 /// cannot select, a body that differs — is `Err` with what each feature came to and why the history
 /// was refused, and the caller imports the file's body whole instead.
 pub fn f3d_native_design(timeline: &F3dTimeline, reference: &[F3dMetric]) -> Result<F3dNativeDesign, F3dRebuildRefusal> {
+    native_design(timeline, reference, &F3dBindings::default())
+}
+
+/// [`f3d_native_design`] with what a user has stated about the file ([`F3dBindings`]): a text a
+/// binding answers becomes the regions of that text, drawn in SolidCraft's own font, and one no
+/// binding answers stops the rebuild with the [`F3dDecision`] it asks ([`F3dRebuildRefusal::needs`]).
+pub(super) fn native_design(timeline: &F3dTimeline, reference: &[F3dMetric], bindings: &F3dBindings) -> Result<F3dNativeDesign, F3dRebuildRefusal> {
     if reference.is_empty() {
-        return Err(F3dRebuildRefusal { features: Vec::new(), reasons: vec!["the file's body map names no body".to_string()] });
+        return Err(F3dRebuildRefusal { features: Vec::new(), reasons: vec!["the file's body map names no body".to_string()], needs: Vec::new() });
     }
+    // What the file leaves open, stated before the build: the questions a refusal hands back are every
+    // one of them, not only the sketch the build happens to stop on.
+    let needs = super::bindings::text_decisions(timeline, bindings);
     // The features are measured even when one of them stopped the build: the refusal says what each
     // one came to, and the ones the stop cut off are the ones that did not build.
     let names: Vec<&str> = reference.iter().map(|metric| metric.name.as_str()).collect();
-    let (doc, warnings, refused) = build(timeline, &names);
+    let (doc, warnings, refused) = build(timeline, &names, bindings);
     let features = measure_each(&doc, timeline);
     if let Some(reason) = refused {
-        return Err(F3dRebuildRefusal { features, reasons: vec![reason] });
+        return Err(F3dRebuildRefusal { features, reasons: vec![reason], needs });
     }
     let built = features.iter().all(|feature| matches!(feature.status, F3dRebuiltStatus::Built));
     if !built {
@@ -193,15 +209,15 @@ pub fn f3d_native_design(timeline: &F3dTimeline, reference: &[F3dMetric]) -> Res
                 F3dRebuiltStatus::Built => None,
             })
             .collect();
-        return Err(F3dRebuildRefusal { features, reasons });
+        return Err(F3dRebuildRefusal { features, reasons, needs });
     }
     let bodies = match evaluate(&doc) {
         Ok(bodies) => bodies,
-        Err(reason) => return Err(F3dRebuildRefusal { features, reasons: vec![reason] }),
+        Err(reason) => return Err(F3dRebuildRefusal { features, reasons: vec![reason], needs }),
     };
     let measured = match matched(&bodies, reference) {
         Ok(measured) => measured,
-        Err(reason) => return Err(F3dRebuildRefusal { features, reasons: vec![reason] }),
+        Err(reason) => return Err(F3dRebuildRefusal { features, reasons: vec![reason], needs }),
     };
     Ok(F3dNativeDesign { doc, features, bodies: measured, warnings })
 }
@@ -292,15 +308,15 @@ fn evaluate(doc: &Document) -> Result<Vec<solidcraft_doc::kernel::Body>, String>
 /// bodies the history ends with, in its order, so each new body a feature makes takes its own name.
 /// The document holds the features before the one that stopped it, so the refusal can say what each
 /// of them came to.
-fn build(timeline: &F3dTimeline, bodies: &[&str]) -> (Document, Vec<String>, Option<String>) {
+fn build(timeline: &F3dTimeline, bodies: &[&str], bindings: &F3dBindings) -> (Document, Vec<String>, Option<String>) {
     let mut doc = Document::new("f3d");
     let mut warnings = Vec::new();
-    let refused = fill(&mut doc, &mut warnings, timeline, bodies).err();
+    let refused = fill(&mut doc, &mut warnings, timeline, bodies, bindings).err();
     (doc, warnings, refused)
 }
 
 /// The features of `timeline` into `doc`, in its order, warning as it goes, and why it stopped.
-fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, bodies: &[&str]) -> Result<(), String> {
+fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, bodies: &[&str], bindings: &F3dBindings) -> Result<(), String> {
     for parameter in &timeline.parameters {
         // The file's own name and expression, so the design changes with the file's parameters.
         doc.set_param(&parameter.name, &parameter.expression, None, Some("the .f3d file's parameter"))
@@ -324,6 +340,9 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
     let mut curve_ids: HashMap<&str, HashMap<String, String>> = HashMap::new();
     let mut point_ids: HashMap<&str, HashMap<String, String>> = HashMap::new();
     let mut sketch_regions: HashMap<&str, Regions> = HashMap::new();
+    // The loops a user bound to a text of a sketch, by the sketch: the profile an extrude sweeps
+    // becomes that text's letters.
+    let mut sketch_texts: HashMap<&str, Vec<BoundText>> = HashMap::new();
     let mut made_bodies = 0usize;
     for feature in &timeline.features {
         match &feature.definition {
@@ -333,7 +352,8 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                     .iter()
                     .find(|candidate| candidate.id == *sketch)
                     .ok_or_else(|| format!("{} names a sketch the decode did not read", feature.name))?;
-                let built = sketch_of(source, hole_bound.contains(sketch.as_str()), &units)?;
+                confirmed_loop_unshared(timeline, source, bindings)?;
+                let built = sketch_of(source, hole_bound.contains(sketch.as_str()), &units, bindings)?;
                 warnings.extend(built.warnings);
                 let regions = regions_of(&built.sketch, built.repaired);
                 warnings.extend(regions.notes.iter().map(|note| format!("{}: {note}", source.name)));
@@ -342,10 +362,19 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                 curve_ids.insert(source.id.as_str(), built.curves);
                 point_ids.insert(source.id.as_str(), built.points);
                 sketch_regions.insert(source.id.as_str(), regions);
+                sketch_texts.insert(source.id.as_str(), bound_texts(source, bindings, &built.text_links));
             }
             F3dFeatureDefinition::Extrude(extrude) => {
-                let (sketch, profiles) =
-                    swept_of(&sketches, &curve_ids, &sketch_regions, timeline, &feature.name, &extrude.sketch, &extrude.profile)?;
+                let (sketch, profiles) = swept_of(
+                    &sketches,
+                    &curve_ids,
+                    &sketch_regions,
+                    timeline,
+                    &feature.name,
+                    &extrude.sketch,
+                    &extrude.profile,
+                    sketch_texts.get(extrude.sketch.as_str()).map_or(&[], Vec::as_slice),
+                )?;
                 let kind = FeatureKind::Extrude {
                     sketch,
                     profiles,
@@ -362,8 +391,16 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                 }
             }
             F3dFeatureDefinition::Revolve(revolve) => {
-                let (sketch, profiles) =
-                    swept_of(&sketches, &curve_ids, &sketch_regions, timeline, &feature.name, &revolve.sketch, &revolve.profile)?;
+                let (sketch, profiles) = swept_of(
+                    &sketches,
+                    &curve_ids,
+                    &sketch_regions,
+                    timeline,
+                    &feature.name,
+                    &revolve.sketch,
+                    &revolve.profile,
+                    sketch_texts.get(revolve.sketch.as_str()).map_or(&[], Vec::as_slice),
+                )?;
                 let kind = FeatureKind::Revolve {
                     sketch,
                     profiles,
@@ -528,9 +565,68 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
     Ok(())
 }
 
+/// Why `source` is a sketch the answers do not fit: a loop a user confirmed as a text's profile is
+/// the box the file drew the text in, so its curves are not drawn beside the letters (`sketch_of`),
+/// and a feature that still needs them for a profile that is not that text's has nothing to sweep.
+fn confirmed_loop_unshared(timeline: &F3dTimeline, source: &F3dSketch, bindings: &F3dBindings) -> Result<(), String> {
+    for binding in bindings.texts.iter().filter(|binding| binding.sketch == source.id) {
+        for feature in &timeline.features {
+            let (sketch, profile) = match &feature.definition {
+                F3dFeatureDefinition::Extrude(extrude) => (&extrude.sketch, &extrude.profile),
+                F3dFeatureDefinition::Revolve(revolve) => (&revolve.sketch, &revolve.profile),
+                _ => continue,
+            };
+            if *sketch != source.id {
+                continue;
+            }
+            let loops = named_curves(profile, source);
+            if loops.iter().any(|loop_curves| same_curves(loop_curves, &binding.profile)) {
+                continue;
+            }
+            if loops.iter().flatten().any(|curve| binding.profile.contains(curve)) {
+                return Err(format!(
+                    "{}: it sweeps a profile the text {} does not bound, and the curves of the loop that text is drawn into are not drawn beside its letters",
+                    feature.name, binding.text
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The curves a feature's profile selection names in `source`, one list per loop it names: the
+/// chains the file's own profile list holds by position, the loops a boundary selection states, and
+/// every outline the sketch draws where the selection names the sketch whole.
+fn named_curves(profile: &F3dProfileSel, source: &F3dSketch) -> Vec<Vec<String>> {
+    match profile {
+        F3dProfileSel::Unresolved { .. } => Vec::new(),
+        F3dProfileSel::Curves { loops, .. } => loops.clone(),
+        F3dProfileSel::All => outlines(source).into_iter().map(|chain| chain.curves.iter().map(|used| used.curve.clone()).collect()).collect(),
+        F3dProfileSel::Indices(indices) => indices
+            .iter()
+            .filter_map(|index| source.profiles.get(*index as usize))
+            .map(|chain| chain.curves.iter().map(|used| used.curve.clone()).collect())
+            .collect(),
+    }
+}
+
+/// The loops a user bound to the texts of `source`, by the text: each says which loop of the file's
+/// own profile list the text is drawn into, and the link the rebuild drew its letters as.
+fn bound_texts(source: &F3dSketch, bindings: &F3dBindings, links: &HashMap<String, String>) -> Vec<BoundText> {
+    bindings
+        .texts
+        .iter()
+        .filter(|binding| binding.sketch == source.id)
+        .filter_map(|binding| {
+            Some(BoundText { text: binding.text.clone(), profile: binding.profile.clone(), link: links.get(&binding.text)?.clone() })
+        })
+        .collect()
+}
+
 /// The sketch a feature sweeps and the profiles it sweeps of it, as this design states them: the
 /// sketch the history built before it, and [`profiles_of`]'s restatement of the file's selection. A
 /// sketch swept whole is swept over the regions it draws, less the folds of them.
+#[allow(clippy::too_many_arguments)]
 fn swept_of(
     sketches: &HashMap<&str, SketchId>,
     curve_ids: &HashMap<&str, HashMap<String, String>>,
@@ -539,6 +635,7 @@ fn swept_of(
     feature: &str,
     sketch: &str,
     profile: &F3dProfileSel,
+    texts: &[BoundText],
 ) -> Result<(SketchId, ProfileSel), String> {
     if let F3dProfileSel::Unresolved { reason } = profile {
         return Err(format!("{feature}: {reason}"));
@@ -550,7 +647,7 @@ fn swept_of(
         .find(|candidate| candidate.id == sketch)
         .ok_or_else(|| format!("{feature} sweeps a sketch the decode did not read"))?;
     let ids = curve_ids.get(sketch).ok_or_else(|| format!("{feature} sweeps a sketch with no curves"))?;
-    let profiles = profiles_of(profile, source, ids, sketch_regions.get(sketch)).map_err(|reason| format!("{feature}: {reason}"))?;
+    let profiles = profiles_of(profile, source, ids, sketch_regions.get(sketch), texts).map_err(|reason| format!("{feature}: {reason}"))?;
     if !matches!(profiles, ProfileSel::All) {
         return Ok((id, profiles));
     }
@@ -751,29 +848,46 @@ fn extent_of(extrude: &F3dExtrude, distance: Option<(&str, f64)>) -> Extent {
 /// A selection the file states as boundaries already names curves, so it is swept by exactly those
 /// and is not restated by position at all: a sketch that draws one chain is swept by the curves it
 /// was picked by, not as whatever the sketch draws whole.
-fn profiles_of(profile: &F3dProfileSel, source: &F3dSketch, ids: &HashMap<String, String>, regions: Option<&Regions>) -> Result<ProfileSel, String> {
-    let chosen: Vec<&F3dLoop> = match profile {
+///
+/// A chain a user bound to a text is not swept as its curves: the letters of that text are, which
+/// the rebuild drew from what the file states and the profile edited features sweep takes as its
+/// regions ([`ProfileSel::TextRegions`]). A selection that takes the letters with other curves is
+/// neither, and is refused by the text's name.
+fn profiles_of(
+    profile: &F3dProfileSel,
+    source: &F3dSketch,
+    ids: &HashMap<String, String>,
+    regions: Option<&Regions>,
+    texts: &[BoundText],
+) -> Result<ProfileSel, String> {
+    let chosen: Vec<Vec<String>> = match profile {
         F3dProfileSel::Unresolved { reason } => return Err(format!("its profiles are not stated as profile positions: {reason}")),
-        F3dProfileSel::Curves { loops, sides } => return curves_of(loops, sides, ids),
-        F3dProfileSel::All => outlines(source),
+        F3dProfileSel::Curves { loops, .. } => loops.clone(),
+        F3dProfileSel::All => outlines(source).into_iter().map(|chain| chain.curves.iter().map(|used| used.curve.clone()).collect()).collect(),
         F3dProfileSel::Indices(indices) => {
             let mut chosen = Vec::new();
             for index in indices {
-                chosen
-                    .push(source.profiles.get(*index as usize).ok_or_else(|| format!("it sweeps profile {index}, which the sketch does not have"))?);
+                let chain =
+                    source.profiles.get(*index as usize).ok_or_else(|| format!("it sweeps profile {index}, which the sketch does not have"))?;
+                chosen.push(chain.curves.iter().map(|used| used.curve.clone()).collect());
             }
             chosen
         }
     };
+    if let Some(regions) = texts_of(&chosen, texts)? {
+        return Ok(regions);
+    }
+    if let F3dProfileSel::Curves { loops, sides } = profile {
+        return curves_of(loops, sides, ids);
+    }
     if chosen.is_empty() || source.profiles.len() == 1 {
         return Ok(ProfileSel::All);
     }
     let mut loops = Vec::with_capacity(chosen.len());
-    for chain in chosen {
-        let mut loop_ids = Vec::with_capacity(chain.curves.len());
-        for used in &chain.curves {
-            loop_ids
-                .push(ids.get(&used.curve).cloned().ok_or_else(|| format!("its profile names a curve the sketch does not draw ({})", used.curve))?);
+    for chain in &chosen {
+        let mut loop_ids = Vec::with_capacity(chain.len());
+        for id in chain {
+            loop_ids.push(ids.get(id).cloned().ok_or_else(|| format!("its profile names a curve the sketch does not draw ({id})"))?);
         }
         loops.push(loop_ids);
     }
@@ -781,6 +895,22 @@ fn profiles_of(profile: &F3dProfileSel, source: &F3dSketch, ids: &HashMap<String
         loops = regions_without_holes(loops, regions);
     }
     Ok(ProfileSel::Curves { loops, sides: Vec::new() })
+}
+
+/// The regions of the texts `chosen` names, where every loop of the selection is a loop a user bound
+/// to a text: `Ok(None)` when no loop is, and the reason when the selection takes the letters of a
+/// text together with curves that are not those letters.
+fn texts_of(chosen: &[Vec<String>], texts: &[BoundText]) -> Result<Option<ProfileSel>, String> {
+    let bound: Vec<Option<&BoundText>> = chosen.iter().map(|loop_curves| texts.iter().find(|text| same_curves(&text.profile, loop_curves))).collect();
+    let links: Vec<String> = bound.iter().flatten().map(|text| text.link.clone()).collect();
+    if links.is_empty() {
+        return Ok(None);
+    }
+    if links.len() != chosen.len() {
+        let named: Vec<&str> = bound.iter().flatten().map(|text| text.text.as_str()).collect();
+        return Err(format!("its profile mixes the letters of the text {} with curves that are not its letters", named.join(", ")));
+    }
+    Ok(Some(ProfileSel::TextRegions { links }))
 }
 
 /// The chosen loops less the ones the region finder reads as a hole of another chosen region: one
@@ -856,7 +986,7 @@ pub(super) fn polygon_of(chain: &F3dLoop, geometry: &HashMap<&str, &F3dCurveGeom
 
 /// Points along a curve, in sketch coordinates: a polygon where enough of them are taken to tell
 /// what lies inside the chain, which is all a nesting test needs.
-fn samples_of(geometry: &F3dCurveGeometry) -> Vec<Vec2> {
+pub(super) fn samples_of(geometry: &F3dCurveGeometry) -> Vec<Vec2> {
     const AROUND: usize = 32;
     let around = |center: [f64; 2], radius: f64, from: f64, to: f64| -> Vec<Vec2> {
         let c = Vec2::from(center);
@@ -877,6 +1007,9 @@ fn samples_of(geometry: &F3dCurveGeometry) -> Vec<Vec2> {
         // A spline's control points stand in for it: a nesting test needs the shape it runs around,
         // not the curve it draws, and the points lie no further from it than the ink does.
         F3dCurveGeometry::Nurbs { poles, .. } => poles.iter().map(|pole| Vec2::from(pole.at)).collect(),
+        // A text's letters are not a curve of the sketch's own: the curves its letters make are
+        // linked into the sketch, and those are the curves the region finder reads.
+        F3dCurveGeometry::Text { .. } => Vec::new(),
     }
 }
 
@@ -947,6 +1080,8 @@ struct RebuiltSketch {
     curves: HashMap<String, String>,
     /// The name of each point the file states on its own, by the file's identity for it.
     points: HashMap<String, String>,
+    /// The link the letters of each text are, by the file's identity for the text.
+    text_links: HashMap<String, String>,
     warnings: Vec<String>,
     /// Whether the profile was closed by marking one of two coincident curves construction.
     repaired: bool,
@@ -965,11 +1100,35 @@ struct RebuiltSketch {
 /// only where the sketch still solves to the file's geometry with it, loses a degree of freedom,
 /// and the dimension is driven by a parameter of the file's own, of the unit that dimension
 /// measures in.
-fn sketch_of(source: &F3dSketch, states_holes: bool, units: &HashMap<&str, &str>) -> Result<RebuiltSketch, String> {
+///
+/// A text is drawn from what the file states about it — its words, its font, its height, its place —
+/// in SolidCraft's own font, as the linked outline of a text. The file never says which profile of
+/// the sketch that text is, so only a text a [`F3dBindings`] answers is drawn: one it does not
+/// answer stops the sketch here with the decision it asks ([`F3dDecision::TextProfile`]), and the
+/// text's curves are no part of the sketch's profile until that answer comes.
+fn sketch_of(source: &F3dSketch, states_holes: bool, units: &HashMap<&str, &str>, bindings: &F3dBindings) -> Result<RebuiltSketch, String> {
     let mut built = Sketch::new();
     let mut ids: HashMap<String, String> = HashMap::new();
     let mut point_ids: HashMap<String, String> = HashMap::new();
+    let mut text_links: HashMap<String, String> = HashMap::new();
     let mut warnings = Vec::new();
+    // The loop a user confirmed as a text's profile is the box the file drew the text in, not
+    // geometry: its curves bound the letters the text is drawn into, and drawn as well they would
+    // cut those letters into pieces. The answer says that loop is the text's own, so the curves of
+    // it are the one thing the sketch leaves out (`fill` refuses a feature that still needs them).
+    let claimed: HashSet<&str> =
+        bindings.texts.iter().filter(|binding| binding.sketch == source.id).flat_map(|binding| binding.profile.iter().map(String::as_str)).collect();
+    // The texts first, before the curves the sketch draws: a text no binding answers is a question
+    // the refusal states ([`F3dDecision::TextProfile`]), and the sketch cannot be drawn without its
+    // answer.
+    for curve in &source.curves {
+        let Some(F3dCurveGeometry::Text { .. }) = &curve.geometry else { continue };
+        if let Some(link) = text_link(&mut built, source, curve, bindings, &mut warnings)? {
+            text_links.insert(curve.id.clone(), link);
+        } else {
+            return Err(not_drawn(source, "text"));
+        }
+    }
     let joins = joins_of(source);
     let mut sets = chain_sets(&joins);
     // Which of a curve's two ends a chain joins, read from the sets rather than from the joins: the
@@ -1000,8 +1159,11 @@ fn sketch_of(source: &F3dSketch, states_holes: bool, units: &HashMap<&str, &str>
     let mut pt: HashMap<Locus, usize> = HashMap::new();
     let mut curve_of: HashMap<String, usize> = HashMap::new();
     for curve in &source.curves {
+        if claimed.contains(curve.id.as_str()) {
+            continue;
+        }
         let Some(geometry) = &curve.geometry else {
-            return Err(format!("{}: a {} curve has no geometry this import draws", source.name, curve.kind.as_str()));
+            return Err(not_drawn(source, curve.kind.as_str()));
         };
         let id = curve.id.as_str();
         // A curve no chain of the file runs through is drawn but is not part of any profile.
@@ -1010,6 +1172,9 @@ fn sketch_of(source: &F3dSketch, states_holes: bool, units: &HashMap<&str, &str>
             // A point on its own is a locus for a dimension, not something the sketch draws; the
             // pass below places it.
             F3dCurveGeometry::Point { .. } => continue,
+            // A text was drawn as a link before this loop: its letters are curves of the sketch,
+            // and the text itself states no curve of its own.
+            F3dCurveGeometry::Text { .. } => continue,
             F3dCurveGeometry::Line { start, end } => {
                 let a = if joins_start { endpoint(&mut built, id, false, Vec2::from(*start))? } else { point(&mut built, Vec2::from(*start))? };
                 let b = if joins_end { endpoint(&mut built, id, true, Vec2::from(*end))? } else { point(&mut built, Vec2::from(*end))? };
@@ -1206,7 +1371,124 @@ fn sketch_of(source: &F3dSketch, states_holes: bool, units: &HashMap<&str, &str>
             by_kind.join(", ")
         )
     });
-    Ok(RebuiltSketch { sketch: built, curves: ids, points: point_ids, warnings, repaired })
+    Ok(RebuiltSketch { sketch: built, curves: ids, points: point_ids, text_links, warnings, repaired })
+}
+
+/// Where a text's letters are set about: the box the file draws the text in, and the alignments it
+/// states, name the point. The placement the file stores is a corner of that box and not that point —
+/// a text the file centres is centred in its box, never on the corner — so the box and the alignments
+/// decide it, and a text that states neither is placed where the file says.
+fn text_anchor(
+    placement: &super::timeline::F3dTextPlacement,
+    frame: Option<[f64; 4]>,
+    horizontal: Option<F3dTextAlign>,
+    vertical: Option<F3dTextVAlign>,
+) -> [f64; 2] {
+    let Some([u0, v0, u1, v1]) = frame else { return placement.anchor };
+    let u = match horizontal {
+        Some(F3dTextAlign::Left) => u0,
+        Some(F3dTextAlign::Center) => (u0 + u1) / 2.0,
+        Some(F3dTextAlign::Right) => u1,
+        Some(F3dTextAlign::Native(_)) | None => placement.anchor[0],
+    };
+    let v = match vertical {
+        Some(F3dTextVAlign::Bottom) => v0,
+        Some(F3dTextVAlign::Middle) => (v0 + v1) / 2.0,
+        Some(F3dTextVAlign::Top) => v1,
+        Some(F3dTextVAlign::Native(_)) | None => placement.anchor[1],
+    };
+    [u, v]
+}
+
+/// Why the sketch `source` is not drawn: it states a curve of `kind` whose geometry this import has
+/// no way to draw.
+fn not_drawn(source: &F3dSketch, kind: &str) -> String {
+    format!("{}: a {kind} curve has no geometry this import draws", source.name)
+}
+
+/// The link `curve`'s text is drawn as, and what stopped it where it is not: the words set in the
+/// font, height, place and style the file states, with SolidCraft's own font drawing the letters.
+///
+/// What the file states and this import does not draw is refused, never approximated: a medium
+/// weight, a text scaled off its font's width, and an alignment of the source's own, each by name.
+/// A text no binding answers is the question it asks ([`F3dDecision::TextProfile`]), answered by
+/// `None`: the refusal states it, and the sketch it is in cannot be drawn.
+fn text_link(
+    built: &mut Sketch,
+    source: &F3dSketch,
+    curve: &F3dCurve,
+    bindings: &F3dBindings,
+    warnings: &mut Vec<String>,
+) -> Result<Option<String>, String> {
+    let Some(F3dCurveGeometry::Text { text, font_family, font_weight, height, width_factor, placement, horizontal_alignment, vertical_alignment }) =
+        &curve.geometry
+    else {
+        return Err(not_drawn(source, "text"));
+    };
+    if !bindings.texts.iter().any(|binding| binding.sketch == source.id && binding.text == curve.id) {
+        return Ok(None);
+    }
+    if *font_weight == F3dFontWeight::Medium {
+        return Err(format!(
+            "{}: the text {} is set in weight {}, which this import draws in regular and bold only",
+            source.name,
+            curve.id,
+            font_weight.weight()
+        ));
+    }
+    if let Some(width) = width_factor.filter(|width| (*width - 1.0).abs() > 1e-9) {
+        return Err(format!("{}: the text {} is set {width} times as wide as its font, which this import does not draw", source.name, curve.id));
+    }
+    let align = match horizontal_alignment {
+        None | Some(F3dTextAlign::Left) => TextAlign::Left,
+        Some(F3dTextAlign::Center) => TextAlign::Center,
+        Some(F3dTextAlign::Right) => TextAlign::Right,
+        Some(F3dTextAlign::Native(number)) => {
+            return Err(format!(
+                "{}: the text {} is aligned by the source's own alignment {number}, which this import does not draw",
+                source.name, curve.id
+            ));
+        }
+    };
+    let vertical_align = match vertical_alignment {
+        None => TextVerticalAlign::Baseline,
+        Some(F3dTextVAlign::Top) => TextVerticalAlign::Top,
+        Some(F3dTextVAlign::Middle) => TextVerticalAlign::Middle,
+        Some(F3dTextVAlign::Bottom) => TextVerticalAlign::Bottom,
+        Some(F3dTextVAlign::Native(number)) => {
+            return Err(format!(
+                "{}: the text {} is aligned by the source's own vertical alignment {number}, which this import does not draw",
+                source.name, curve.id
+            ));
+        }
+    };
+    let Some(placement) = placement else {
+        return Err(format!("{}: the text {} states no place in its sketch", source.name, curve.id));
+    };
+    let style = TextStyle {
+        bold: *font_weight == F3dFontWeight::Bold,
+        italic: false,
+        align,
+        vertical_align,
+        letter_spacing: 0.0,
+        line_spacing: 1.0,
+        path: None,
+        reverse: false,
+    };
+    let at = Vec2::from(text_anchor(placement, super::bindings::frame_of(source, &curve.id), *horizontal_alignment, *vertical_alignment));
+    // The rotation the file states is the text's own: counter-clockwise from the sketch's u axis,
+    // which is the angle our own texts run at (`text-small-cut` and `Cubo Orbita` hold it, the two
+    // files stating a turn of both nought and half a turn).
+    let angle = placement.rotation;
+    let (geometry, note) = solidcraft_sketch::saved_text_geometry(Some(font_family.as_str()), text, at, *height, angle, &style, None)
+        .map_err(|e| format!("{}: the text {} is not drawn: {e}", source.name, curve.id))?;
+    if let Some(note) = note {
+        warnings.push(format!("{}: {note}", source.name));
+    }
+    let stated =
+        LinkSource::Text { text: text.clone(), at, height: *height, angle, font: Some(font_family.clone()), style, exprs: Default::default() };
+    let link = built.add_link(LinkKind::Text, stated, &geometry).map_err(|e| format!("{}: the text {} is not drawn: {e}", source.name, curve.id))?;
+    Ok(Some(link))
 }
 
 /// Whether a parameter measured in `unit` states the number `kind` measures: millimetres for a
@@ -1339,7 +1621,7 @@ mod tests {
         let (sketch, ids) = sketch_with(&[outer.clone(), hole.clone()]);
         let regions = Regions { loops: vec![names(&outer)], holes: vec![vec![names(&hole)]], folds: 0, notes: Vec::new() };
 
-        let selection = profiles_of(&F3dProfileSel::Indices(vec![0, 1]), &sketch, &ids, Some(&regions)).expect("nested chains state one region");
+        let selection = profiles_of(&F3dProfileSel::Indices(vec![0, 1]), &sketch, &ids, Some(&regions), &[]).expect("nested chains state one region");
 
         assert_eq!(selection, ProfileSel::Curves { loops: vec![names(&outer)], sides: Vec::new() });
     }
@@ -1352,7 +1634,8 @@ mod tests {
         let (sketch, ids) = sketch_with(&[first.clone(), second.clone()]);
         let regions = Regions { loops: vec![names(&first), names(&second)], holes: vec![Vec::new(), Vec::new()], folds: 0, notes: Vec::new() };
 
-        let selection = profiles_of(&F3dProfileSel::Indices(vec![0, 1]), &sketch, &ids, Some(&regions)).expect("disjoint chains state two profiles");
+        let selection =
+            profiles_of(&F3dProfileSel::Indices(vec![0, 1]), &sketch, &ids, Some(&regions), &[]).expect("disjoint chains state two profiles");
 
         assert_eq!(selection, ProfileSel::Curves { loops: vec![names(&first), names(&second)], sides: Vec::new() });
     }
@@ -1365,7 +1648,7 @@ mod tests {
         let (sketch, ids) = sketch_with(&[outer.clone(), inside.clone()]);
         let regions = Regions { loops: vec![names(&outer)], holes: vec![vec![names(&inside)]], folds: 0, notes: Vec::new() };
 
-        let selection = profiles_of(&F3dProfileSel::Indices(vec![0]), &sketch, &ids, Some(&regions)).expect("one chain states one region");
+        let selection = profiles_of(&F3dProfileSel::Indices(vec![0]), &sketch, &ids, Some(&regions), &[]).expect("one chain states one region");
 
         assert_eq!(selection, ProfileSel::Curves { loops: vec![names(&outer)], sides: Vec::new() });
     }
