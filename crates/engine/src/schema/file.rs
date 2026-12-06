@@ -1082,9 +1082,7 @@ pub struct BindingsParam(pub solidcraft_io::F3dBindings);
 
 impl<'de> Deserialize<'de> for BindingsParam {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        crate::cmd::bindings_form(&Value::deserialize(d)?)
-            .map(BindingsParam)
-            .ok_or_else(|| D::Error::custom(whole(crate::cmd::BINDINGS_MESSAGE)))
+        crate::cmd::bindings_form(&Value::deserialize(d)?).map(BindingsParam).ok_or_else(|| D::Error::custom(whole(crate::cmd::BINDINGS_MESSAGE)))
     }
 }
 
