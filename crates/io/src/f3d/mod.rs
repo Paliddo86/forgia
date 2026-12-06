@@ -27,6 +27,7 @@ pub mod convert;
 pub mod design;
 pub mod history_states;
 pub mod ids;
+pub mod import;
 pub mod rebuild;
 pub mod step_out;
 pub mod timeline;

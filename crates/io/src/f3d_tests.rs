@@ -2260,3 +2260,94 @@ fn f3d_a_modelled_thread_restates_as_step() {
         feature.warnings.iter().filter(|warning| warning.contains("left out") || warning.contains("imported as surfaces")).collect();
     assert!(refused.is_empty(), "no face is refused: {refused:?}");
 }
+
+/// A file whose history does not read — this archive carries the design segment but no manifest:
+/// the bodies are the file, the import keeps the text it measured them as for the fallback, and
+/// says the history was not read. Nothing of the file is a question.
+#[test]
+fn f3d_import_keeps_the_text_it_measured_and_says_a_history_it_could_not_read() {
+    let archive = f3d_with_blob("cube", &cube_blob(UNITS));
+    let out = super::import::f3d_import(&archive, "cube.f3d", &F3dBindings::default()).expect("the file reads");
+    assert!(out.design.is_none(), "a file whose history does not read has none to rebuild");
+    let said = out.warnings.iter().find(|w| w.contains("the file's history did not read")).unwrap_or_else(|| panic!("{:?}", out.warnings));
+    assert!(said.contains("the file's bodies are imported instead"), "{said}");
+    assert!(out.needs.is_empty(), "a history that was not read asks nothing: {:?}", out.needs);
+    // The text is the one the import measured, and the fallback reads it as the file's body.
+    let feature = crate::step_import_feature_named(out.step.as_bytes(), "cube.step", StepNames::default()).expect("the restated text reads");
+    let [body] = &feature.import.bodies[..] else { panic!("one body, got {}", feature.import.bodies.len()) };
+    assert!(body.closed, "{:?}", feature.warnings);
+}
+
+/// A body that did not come back closed is not a body to measure a history against: the import
+/// stops before the rebuild, says which body it was, and asks nothing — a file whose geometry is
+/// not all there must not ask a user about a history that was never rebuilt.
+#[test]
+fn f3d_import_does_not_measure_a_history_against_a_body_that_did_not_close() {
+    let archive = f3d_with_blob("blend", &blend_without_stored_blob(UNITS));
+    let out = super::import::f3d_import(&archive, "blend.f3d", &F3dBindings::default()).expect("the file reads");
+    assert!(out.design.is_none());
+    let said = out.warnings.iter().find(|w| w.contains("did not restate as closed STEP")).unwrap_or_else(|| panic!("{:?}", out.warnings));
+    assert!(said.contains("is open"), "{said}");
+    assert!(out.needs.is_empty(), "{:?}", out.needs);
+    // The bodies still come over: the file's faces are the import's, less the one it cannot write.
+    let feature = crate::step_import_feature_named(out.step.as_bytes(), "blend.step", StepNames::default()).expect("the restated text reads");
+    assert_eq!(feature.import.bodies.len(), 1);
+    assert!(!feature.import.bodies[0].closed);
+}
+
+/// A real `.f3d` named by `SOLIDCRAFT_F3D`: its history rebuilt as the design where the rebuild
+/// builds the file's own body, and the text for the fallback kept from the same reading.
+///
+/// Two parts of the corpus say what this test means: `hole-plain-d6-blind.f3d` (7813.365 mm³, 8
+/// faces) rebuilds without a question, and `text-small-cut.f3d` (8974.231 mm³, 22 faces with the
+/// answer) stops on the text it leaves open until its binding is handed back. A file of another
+/// shape is one this test says nothing about.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_import_rebuilds_a_real_part_and_answers_the_text_it_leaves_open() {
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let bytes = std::fs::read(&path).expect("the file reads");
+    let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
+    let placed = timeline
+        .features
+        .iter()
+        .any(|feature| matches!(&feature.definition, F3dFeatureDefinition::Hole(hole) if hole.points == F3dHolePoints::AtPlacement));
+    let text = timeline.sketches.iter().flat_map(|sketch| &sketch.curves).find(|curve| curve.kind == F3dCurveKind::Text);
+    println!("\n=== {path} ===");
+    if placed {
+        let out = super::import::f3d_import(&bytes, &path, &F3dBindings::default()).expect("the file reads");
+        let design = out.design.unwrap_or_else(|| panic!("the history rebuilds: {:?}", out.warnings));
+        let body = &design.bodies[0];
+        println!("rebuilt body: {:.3} mm³, {} faces, closed {}", body.volume, body.faces, body.closed);
+        assert!(rel(body.volume, 7813.365) <= 1e-5, "{body:?}");
+        assert_eq!(body.faces, 8, "{body:?}");
+        assert!(body.closed);
+        assert!(out.needs.is_empty(), "{:?}", out.needs);
+        return;
+    }
+    let Some(text) = text else {
+        println!("{path} holds neither a hole at a placement nor a text: this test reads hole-plain-d6-blind.f3d and text-small-cut.f3d");
+        return;
+    };
+    // Without the answer the history stops on the text, and the question arrives whole.
+    let out = super::import::f3d_import(&bytes, &path, &F3dBindings::default()).expect("the file reads");
+    assert!(out.design.is_none(), "a text with no stated profile stops the history");
+    let [F3dDecision::TextProfile { sketch, text: asked, profiles }] = &out.needs[..] else {
+        panic!("one text asks which profile it is: {:?}", out.needs)
+    };
+    assert_eq!(asked.id, text.id);
+    assert!(!profiles.is_empty(), "{:?}", out.needs);
+    // The answer is the loop the file's own profile names, and the part it cuts is the file's.
+    let bindings = F3dBindings {
+        texts: vec![TextBinding { sketch: sketch.clone(), text: asked.id.clone(), profile: profiles[0].curves.clone() }],
+        threads: Vec::new(),
+    };
+    let out = super::import::f3d_import(&bytes, &path, &bindings).expect("the file reads");
+    let design = out.design.unwrap_or_else(|| panic!("the answered history rebuilds: {:?}", out.warnings));
+    let body = design.bodies.iter().max_by(|a, b| a.volume.total_cmp(&b.volume)).expect("the history ends with a body");
+    println!("rebuilt body: {:.3} mm³, {} faces, closed {}", body.volume, body.faces, body.closed);
+    assert!(rel(body.volume, 8974.231) <= 1e-5, "{body:?}");
+    assert_eq!(body.faces, 22, "{body:?}");
+    assert!(body.closed);
+    assert!(out.needs.is_empty(), "an answered text is not asked again: {:?}", out.needs);
+}

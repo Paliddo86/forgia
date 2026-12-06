@@ -256,7 +256,8 @@ impl F3dFontWeight {
 }
 
 /// Where each line of a text sits against its anchor, as the file states it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum F3dTextAlign {
     Left,
     Center,
@@ -266,7 +267,8 @@ pub enum F3dTextAlign {
 }
 
 /// Where a text's block of lines sits against its anchor, as the file states it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum F3dTextVAlign {
     Top,
     Middle,

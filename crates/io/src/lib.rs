@@ -23,6 +23,9 @@ mod dxf_out;
 mod e57;
 mod excellon;
 mod f3d;
+pub use f3d::bindings::{F3dBindings, F3dDecision, F3dTextCandidate, ProfileCandidate, TextBinding, ThreadBinding, ThreadCandidate};
+pub use f3d::import::{F3dImport, f3d_import};
+pub use f3d::is_f3d_path;
 pub use f3d::rebuild::{F3dMetric, F3dNativeDesign, F3dRebuildRefusal, F3dRebuiltFeature, F3dRebuiltStatus, f3d_native_design};
 pub use f3d::timeline::{
     F3dCurve, F3dCurveGeometry, F3dCurveKind, F3dCurveSide, F3dEdgeSel, F3dExtrude, F3dFeature, F3dFeatureDefinition, F3dFeatureKind,
@@ -732,6 +735,31 @@ pub fn step_import_feature_selection(
     // (#2721): the restated text is checked against the import limit, and the design file
     // limit applies to the design that is saved, which refuses it there.
     design::check_step_importable(&text)?;
+    // A FreeCAD body's hidden intermediate shapes are not built (unless nothing else is).
+    let hidden = native_cad::hidden_items(file, bytes, &text);
+    import_step_text(text, file, names, body_index, &hidden, iges_warnings)
+}
+
+/// STEP text this import already restated a file as, read into an Import feature that keeps it, as
+/// the file's own read does: [`f3d_import`](crate::f3d_import) writes a `.f3d` file's bodies as one
+/// text and measures it, and the fallback imports that text here instead of restating the file
+/// again. `file` names the file the text came from; its bodies are not read a second time.
+pub fn restated_step_import_feature(text: &str, file: &str, names: StepNames, body_index: Option<usize>) -> Result<StepFeature> {
+    design::check_step_importable(text)?;
+    import_step_text(text.to_string(), file, names, body_index, &Default::default(), Vec::new())
+}
+
+/// [`step_import_feature_selection`] at the step after the format was read: the STEP `text`, the
+/// STEP items `hidden` leaves out (a FreeCAD body's intermediate shapes), and what the reading
+/// before this one said.
+fn import_step_text(
+    text: String,
+    file: &str,
+    names: StepNames,
+    body_index: Option<usize>,
+    hidden: &std::collections::HashSet<u64>,
+    warnings: Vec<String>,
+) -> Result<StepFeature> {
     let imp = solidcraft_kernel::step_import_selection_shared(&text, body_index)?;
     let stem = std::path::Path::new(file)
         .file_stem()
@@ -739,8 +767,7 @@ pub fn step_import_feature_selection(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "Import".into());
     let body_names: Vec<String> = imp.bodies.iter().map(|b| body_name(b, names)).collect();
-    // A FreeCAD body's hidden intermediate shapes are not built (unless nothing else is).
-    let hidden = native_cad::hidden_items(file, bytes, &text);
+    // A body the file's own read leaves out is not built (unless nothing else is).
     let skip: Vec<u64> = imp.bodies.iter().zip(0u64..).filter(|(b, _)| hidden.contains(&b.source_item)).map(|(_, i)| i).collect();
     let skip = if skip.len() == imp.bodies.len() { Vec::new() } else { skip };
     // A body the STEP file itself marks invisible is still built, and starts hidden.
@@ -765,7 +792,7 @@ pub fn step_import_feature_selection(
             records: None,
             body_index,
         },
-        warnings: iges_warnings.into_iter().chain(imp.warnings.iter().cloned()).collect(),
+        warnings: warnings.into_iter().chain(imp.warnings.iter().cloned()).collect(),
         import: imp,
     })
 }

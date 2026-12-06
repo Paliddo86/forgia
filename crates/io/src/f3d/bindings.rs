@@ -19,20 +19,29 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 use super::rebuild::{F3dMetric, F3dNativeDesign, F3dRebuildRefusal};
 use super::timeline::{F3dCurve, F3dCurveGeometry, F3dFontWeight, F3dSketch, F3dTextAlign, F3dTextVAlign, F3dTimeline};
 
 /// What a user has stated about a `.f3d` file's history, over the file's own reading of it.
-#[derive(Debug, Clone, Default, PartialEq)]
+///
+/// A command takes it as `bindings`, and the import cache keys an open on it: two sets of answers
+/// are two imports of the same file.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct F3dBindings {
     /// The profile each text of the file draws.
+    #[serde(default)]
     pub texts: Vec<TextBinding>,
     /// The thread each hole of the file carries.
+    #[serde(default)]
     pub threads: Vec<ThreadBinding>,
 }
 
 /// The profile a text of the file draws: the loop its letters are cut into.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TextBinding {
     /// The sketch the text is in, by the file's identity ([`F3dSketch::id`]).
     pub sketch: String,
@@ -46,7 +55,8 @@ pub struct TextBinding {
 /// The thread a hole of the file carries, where the file states one without the standard it belongs
 /// to. Nothing reads it yet: the reader states no thread decision until it states what a hole's
 /// thread candidates are, which comes with the threads this import does not carry.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ThreadBinding {
     /// The hole's feature, by the name the timeline gives it ([`super::timeline::F3dFeature::name`]).
     pub hole: String,
@@ -61,7 +71,11 @@ pub struct ThreadBinding {
 }
 
 /// Something the file states and never resolves, which a rebuild needs a user to state.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// A command hands the reader's questions back in its reply's `needs`, one object each, `kind`
+/// naming which question it is, so a caller can answer them as the `bindings` of another import.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum F3dDecision {
     /// A text of a sketch, and the loops of that sketch it could be drawn into.
     TextProfile {
@@ -83,7 +97,8 @@ pub enum F3dDecision {
 
 /// A text a decision names, as the file states it: the fields a user needs to recognise the words
 /// on the screen and the box they should be drawn into.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct F3dTextCandidate {
     /// The text entity, by the file's identity: what a [`TextBinding`] names.
     pub id: String,
@@ -107,7 +122,8 @@ pub struct F3dTextCandidate {
 }
 
 /// One loop of a sketch a text could be drawn into.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProfileCandidate {
     /// The curves of the loop, by the file's identity.
     pub curves: Vec<String>,
@@ -118,7 +134,8 @@ pub struct ProfileCandidate {
 
 /// What a hole's thread could be, where the file states a thread without its standard. Empty until
 /// this import reads the threads it does not carry.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ThreadCandidate {}
 
 /// The loop the letters of a text are, as the rebuild states it: the curves the user bound to the
@@ -138,7 +155,6 @@ pub(super) struct BoundText {
 ///
 /// [`super::rebuild::f3d_native_design`] is this with no bindings: the same history, with every
 /// question the file leaves open still open.
-#[allow(dead_code)] // the import that asks a user the questions and hands the answers back comes next
 pub fn f3d_native_design_with(timeline: &F3dTimeline, reference: &[F3dMetric], bindings: &F3dBindings) -> Result<F3dNativeDesign, F3dRebuildRefusal> {
     super::rebuild::native_design(timeline, reference, bindings)
 }
