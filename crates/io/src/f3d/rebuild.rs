@@ -65,8 +65,9 @@ pub struct F3dRebuildRefusal {
     pub features: Vec<F3dRebuiltFeature>,
     /// Why it was refused, one line each.
     pub reasons: Vec<String>,
-    /// What the file leaves open and this rebuild needs a user to state, one per thing: empty unless
-    /// the history stopped on a text whose profile no binding answers.
+    /// What the file leaves open and this rebuild needs a user to state, one per thing: a text whose
+    /// profile no binding answers, and a hole whose thread the file states beside it rather than on
+    /// it.
     pub needs: Vec<F3dDecision>,
 }
 
@@ -191,7 +192,8 @@ pub(super) fn native_design(timeline: &F3dTimeline, reference: &[F3dMetric], bin
     }
     // What the file leaves open, stated before the build: the questions a refusal hands back are every
     // one of them, not only the sketch the build happens to stop on.
-    let needs = super::bindings::text_decisions(timeline, bindings);
+    let mut needs = super::bindings::text_decisions(timeline, bindings);
+    needs.extend(super::bindings::thread_decisions(timeline, bindings));
     // The features are measured even when one of them stopped the build: the refusal says what each
     // one came to, and the ones the stop cut off are the ones that did not build.
     let names: Vec<&str> = reference.iter().map(|metric| metric.name.as_str()).collect();
@@ -219,6 +221,21 @@ pub(super) fn native_design(timeline: &F3dTimeline, reference: &[F3dMetric], bin
         Ok(measured) => measured,
         Err(reason) => return Err(F3dRebuildRefusal { features, reasons: vec![reason], needs }),
     };
+    // A thread the file states beside its hole is a question, not a rebuild: the hole builds its bore
+    // either way, and a design that dropped the thread would look like the file's part while carrying
+    // no thread at all. Only this decision is refused here; an open text keeps its own path.
+    let unthreaded: Vec<String> = needs
+        .iter()
+        .filter_map(|need| match need {
+            F3dDecision::ThreadOnHole { hole, .. } => {
+                Some(format!("{hole}: the file states its thread beside the hole; a binding states which thread it carries"))
+            }
+            F3dDecision::TextProfile { .. } => None,
+        })
+        .collect();
+    if !unthreaded.is_empty() {
+        return Err(F3dRebuildRefusal { features, reasons: unthreaded, needs });
+    }
     Ok(F3dNativeDesign { doc, features, bodies: measured, warnings })
 }
 
@@ -508,16 +525,34 @@ fn fill(doc: &mut Document, warnings: &mut Vec<String>, timeline: &F3dTimeline, 
                     }
                     F3dHolePoints::Unresolved { reason } => return Err(format!("{}: {reason}", feature.name)),
                 };
-                let (thread, modeled, thread_depth, hand, thread_class) = match &hole.thread {
-                    F3dThreadSel::None => (None, false, None, ThreadHand::Right, None),
-                    F3dThreadSel::Threaded(thread) => (
+                // The thread a user confirmed, where the file states one beside the hole rather than on
+                // it: it is stated as cosmetic, so the bore the feature drills stays the file's own.
+                let bound = bindings.threads.iter().find(|binding| binding.hole == feature.name);
+                let (thread, modeled, thread_depth, hand, thread_class) = match (bound, &hole.thread) {
+                    (Some(binding), _) => {
+                        // The bore drilled is the file's own, so a bound thread is stated as cosmetic:
+                        // a binding that asks for geometry asks for a thread this rebuild does not
+                        // cut, and is refused rather than built as a cosmetic one.
+                        if binding.modeled {
+                            return Err(format!("{}: a bound thread is cosmetic; a modelled thread is geometry", feature.name));
+                        }
+                        (
+                            Some(binding.designation.clone()),
+                            false,
+                            binding.depth.map(|depth| Expr::from(format!("{} mm", round(depth)).as_str())),
+                            ThreadHand::Right,
+                            binding.class.clone(),
+                        )
+                    }
+                    (None, F3dThreadSel::None) => (None, false, None, ThreadHand::Right, None),
+                    (None, F3dThreadSel::Threaded(thread)) => (
                         Some(thread.designation.clone()),
                         thread.modeled,
                         thread.depth.map(|depth| Expr::from(format!("{} mm", round(depth)).as_str())),
                         thread_hand(thread.hand),
                         thread.class.clone(),
                     ),
-                    F3dThreadSel::Unresolved { reason } => return Err(format!("{}: {reason}", feature.name)),
+                    (None, F3dThreadSel::Unresolved { reason }) => return Err(format!("{}: {reason}", feature.name)),
                 };
                 let kind = FeatureKind::Hole {
                     position: solidcraft_doc::FacePick(Vec3::from(position)),

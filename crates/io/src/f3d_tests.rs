@@ -11,14 +11,14 @@ use super::asm::testdata::{
     HistoryBody, UNITS, blend_without_stored_blob, cone_blob, cube_blob, cylinder_blob, history_blob, revolution_blob, sphere_blob, torus_blob,
     truncated, worked_example_states,
 };
-use super::bindings::{F3dBindings, F3dDecision, F3dTextCandidate, ProfileCandidate, TextBinding};
+use super::bindings::{F3dBindings, F3dDecision, F3dTextCandidate, ProfileCandidate, TextBinding, ThreadBinding, ThreadCandidate};
 use super::brep::{Body, Surface};
 use super::design::appearance::MapKind;
 use super::design::writer::DesignWriter;
 use super::timeline::{
-    F3dCurveGeometry, F3dCurveKind, F3dFeatureDefinition, F3dFeatureKind, F3dFeatureStatus, F3dHoleKind, F3dHolePoints, F3dHoleTermination,
-    F3dProfileSel, F3dSketch, F3dTextAlign, F3dTextVAlign, MAX_CONSTRAINTS, MAX_CURVES, MAX_FEATURES, MAX_PARAMETERS, MAX_SKETCHES, f3d_timeline,
-    over_limit,
+    F3dCurveGeometry, F3dCurveKind, F3dFeature, F3dFeatureDefinition, F3dFeatureKind, F3dFeatureStatus, F3dHole, F3dHoleKind, F3dHolePlacement,
+    F3dHolePoints, F3dHoleTermination, F3dProfileSel, F3dSketch, F3dTextAlign, F3dTextVAlign, F3dThreadSel, F3dTimeline, MAX_CONSTRAINTS, MAX_CURVES,
+    MAX_FEATURES, MAX_PARAMETERS, MAX_SKETCHES, f3d_timeline, over_limit,
 };
 use super::timeline_report::{timeline_counts, timeline_report};
 use super::{f3d_bodies, f3d_to_step, is_f3d_path};
@@ -1238,6 +1238,66 @@ fn f3d_every_text_is_a_question_of_its_own() {
     );
 }
 
+/// A thread the file keeps beside a hole is a question, not a thread the hole states: the hole asks
+/// with the candidates the file states beside it, and a hole an answer names is never asked again —
+/// even when the rebuild then refuses the answer. A hole the file states a thread on states it, and
+/// one the file states no thread beside asks nothing.
+#[test]
+fn f3d_a_thread_beside_a_hole_is_a_question_until_it_is_bound() {
+    let candidate = ThreadCandidate { designation: "M6x1".to_string(), class: Some("6H".to_string()), depth: Some(7.4), modeled: false };
+    let candidate_binding = ThreadBinding {
+        hole: "Hole 1".to_string(),
+        designation: "M6x1".to_string(),
+        class: Some("6H".to_string()),
+        depth: Some(7.4),
+        modeled: false,
+    };
+    let history = |thread: F3dThreadSel, candidates: Vec<ThreadCandidate>| F3dTimeline {
+        parameters: Vec::new(),
+        sketches: Vec::new(),
+        features: vec![F3dFeature {
+            name: "Hole 1".to_string(),
+            ordinal: 0,
+            kind: F3dFeatureKind::Hole,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            status: F3dFeatureStatus::Decoded,
+            definition: F3dFeatureDefinition::Hole(F3dHole {
+                sketch: "sketch".to_string(),
+                points: F3dHolePoints::AtPlacement,
+                termination: F3dHoleTermination::ThroughAll,
+                diameter: Some(5.035),
+                kind: F3dHoleKind::Simple,
+                placement: F3dHolePlacement::Directed { position: [0.0, 0.0, 10.0], direction: [0.0, 0.0, -1.0] },
+                thread_candidates: candidates,
+                thread,
+            }),
+        }],
+        warnings: Vec::new(),
+        notes: Vec::new(),
+    };
+    let beside = history(F3dThreadSel::None, vec![candidate.clone()]);
+    assert_eq!(
+        super::bindings::thread_decisions(&beside, &F3dBindings::default()),
+        vec![F3dDecision::ThreadOnHole { hole: "Hole 1".to_string(), candidates: vec![candidate.clone()] }]
+    );
+    let answered = F3dBindings { texts: Vec::new(), threads: vec![candidate_binding] };
+    assert!(super::bindings::thread_decisions(&beside, &answered).is_empty(), "a hole a binding names is never asked again");
+    let stated = history(
+        F3dThreadSel::Threaded(super::timeline::F3dThread {
+            designation: "M6x1".to_string(),
+            class: Some("6H".to_string()),
+            modeled: false,
+            hand: super::timeline::F3dThreadHand::Right,
+            depth: None,
+        }),
+        vec![candidate.clone()],
+    );
+    assert!(super::bindings::thread_decisions(&stated, &F3dBindings::default()).is_empty(), "a hole that states its thread asks nothing");
+    let bare = history(F3dThreadSel::None, Vec::new());
+    assert!(super::bindings::thread_decisions(&bare, &F3dBindings::default()).is_empty(), "a hole the file states no thread beside asks nothing");
+}
+
 /// A copy of `timeline` with one parameter's expression stated again, and its number with it.
 fn f3d_with_parameter(timeline: &super::timeline::F3dTimeline, name: &str, expression: &str) -> super::timeline::F3dTimeline {
     let mut changed = timeline.clone();
@@ -2040,25 +2100,22 @@ fn f3d_a_hole_placed_on_a_point_of_a_face_drills_there() {
     assert!(body.closed, "{body:?}");
 }
 
-/// A hole whose thread this import does not carry — `thread-cosmetic-M6-through.f3d`: the file
-/// drills a plain 5.035 mm bore through a 30 × 20 × 10 mm block, and rebuilds into its own body,
-/// 7800.892 mm³ in seven faces, closed.
-///
-/// The file does state a thread: `M6x1`, in a `Thread` scope of its own
-/// (`design-parameter-scope#56288`, record 422, class tag 334, beside the hole's `d9` `ThreadOffset`
-/// and `d10` `ThreadDepth`). The neutral model does not project it onto the hole — only the scopes
-/// the file's ordinal list names become features, and this one is not among them
-/// (`vendor/cadmpeg/cadmpeg-codec-f3d/src/design/feature_project.rs:702-707`), and the hole's own
-/// `specification` is stated as none there. So the hole this rebuild drills is the plain bore the
-/// sketch gives, and what it states is [`F3dThreadSel::None`]: the cosmetic thread is a step this
-/// import does not take yet, and this test holds that so a rebuild that starts taking it says so.
+/// A hole whose thread the file keeps beside it — `thread-cosmetic-M6-through.f3d`: the file drills
+/// a plain 5.035 mm bore through a 30 × 20 × 10 mm block, and states the thread it cuts as `M6x1`,
+/// class `6H`, 7.40 mm deep, in a `Thread` scope of its own (`design-parameter-scope#56288`, record
+/// 422, class tag 334, beside the hole's `d9` `ThreadOffset` and `d10` `ThreadDepth`). That scope is
+/// no timeline item and the hole's own `specification` states none
+/// (`vendor/cadmpeg/cadmpeg-codec-f3d/src/design/feature_project.rs:702-707`), so the hole carries
+/// the thread as a candidate and states none of its own: the rebuild stops on that one question, and
+/// the same history with the thread a user confirms states it and rebuilds into the file's body,
+/// 7800.892 mm³ in seven faces, closed — a cosmetic thread takes no material away.
 ///
 /// The variable names one file at a time, and the batch hands it the corpus: a file whose bore is
 /// not a 5.035 mm through bore is one this test says nothing about.
 #[test]
 #[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
-fn f3d_a_cosmetic_thread_is_not_yet_carried() {
-    // `SOLIDCRAFT_F3D="thread-cosmetic-M6-through.f3d" cargo test -p solidcraft-io -- --ignored --nocapture f3d_a_cosmetic_thread_is_not_yet_carried`.
+fn f3d_a_cosmetic_thread_is_bound_to_its_hole_by_the_user() {
+    // `SOLIDCRAFT_F3D="thread-cosmetic-M6-through.f3d" cargo test -p solidcraft-io -- --ignored --nocapture f3d_a_cosmetic_thread`.
     let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
     let bytes = std::fs::read(&path).expect("the file reads");
     let timeline = f3d_timeline(&bytes, &path).expect("the file decodes as a timeline");
@@ -2077,14 +2134,32 @@ fn f3d_a_cosmetic_thread_is_not_yet_carried() {
         return;
     }
     println!("\n=== {path} ===");
-    // What the hole itself states: nothing of a thread. The file's own declaration stays in the
-    // scope this import does not read, so there is nothing to carry even if the rebuild wanted to.
     assert_eq!(name, "Foratura 1", "the hole the file drills");
-    assert_eq!(hole.thread, super::timeline::F3dThreadSel::None, "the file states no thread on the hole itself");
+    assert_eq!(hole.thread, super::timeline::F3dThreadSel::None, "the hole states no thread of its own");
+    let [candidate] = hole.thread_candidates.as_slice() else {
+        panic!("the file states one thread beside the hole: {:?}", hole.thread_candidates);
+    };
+    println!("thread beside the hole: {candidate:?}");
+    assert_eq!(candidate.designation, "M6x1", "the designation the scope states");
+    assert_eq!(candidate.class.as_deref(), Some("6H"), "the class the extended prefix states");
+    assert!(candidate.depth.is_some_and(|depth| rel(depth, 7.4) < 1e-9), "the `d10` `ThreadDepth` it states: {candidate:?}");
+    assert!(!candidate.modeled, "the thread is cosmetic: {candidate:?}");
     let reference = f3d_reference_bodies(&bytes, &path);
     let file = &reference[0];
     println!("file body: {:.3} mm³, {} faces, closed {}", file.volume, file.faces, file.closed);
-    let native = crate::f3d_native_design(&timeline, &reference).expect("a plain through bore rebuilds");
+    // No answer: the hole asks which thread it carries, and nothing else is asked.
+    let refusal = crate::f3d_native_design(&timeline, &reference).expect_err("a hole whose thread the file keeps beside it stops the rebuild");
+    assert_eq!(refusal.needs, vec![F3dDecision::ThreadOnHole { hole: "Foratura 1".to_string(), candidates: vec![candidate.clone()] }]);
+    // The answer a user confirms: the hole states the thread, and the bore stays the file's own.
+    let binding = ThreadBinding {
+        hole: "Foratura 1".to_string(),
+        designation: "M6x1".to_string(),
+        class: Some("6H".to_string()),
+        depth: Some(7.4),
+        modeled: false,
+    };
+    let bindings = F3dBindings { texts: Vec::new(), threads: vec![binding.clone()] };
+    let native = super::bindings::f3d_native_design_with(&timeline, &reference, &bindings).expect("a hole with the thread a user confirms rebuilds");
     assert!(
         native.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)),
         "every feature builds: {:?}",
@@ -2096,6 +2171,16 @@ fn f3d_a_cosmetic_thread_is_not_yet_carried() {
     assert!(rel(body.volume, 7800.892) <= 1e-5, "the drilled body is the one measured for it: {body:?}");
     assert_eq!(body.faces, 7, "{body:?}");
     assert!(body.closed, "{body:?}");
+    let stated = native.doc.features.iter().find_map(|feature| match &feature.kind {
+        solidcraft_doc::FeatureKind::Hole { thread, thread_class, modeled, .. } => Some((thread.clone(), thread_class.clone(), *modeled)),
+        _ => None,
+    });
+    assert_eq!(stated, Some((Some("M6x1".to_string()), Some("6H".to_string()), false)), "the hole states the thread a user confirmed");
+    // The same answer with the thread modelled: a bound thread is the bore's own statement, cosmetic,
+    // so a binding that asks for geometry asks for a thread this rebuild does not cut.
+    let modelled = F3dBindings { texts: Vec::new(), threads: vec![ThreadBinding { modeled: true, ..binding.clone() }] };
+    let err = super::bindings::f3d_native_design_with(&timeline, &reference, &modelled).expect_err("a modelled thread is geometry, not a binding");
+    assert!(err.reasons.iter().any(|reason| reason.contains("cosmetic")), "{:?}", err.reasons);
 }
 
 /// A hole `hole-plain-d8-through.f3d` states in a scope whose tail is 99 bytes: the plain Hole tail

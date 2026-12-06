@@ -30,9 +30,9 @@ pub struct F3dImport {
     pub step: String,
     /// What was left out of the bodies, and why the history was not rebuilt.
     pub warnings: Vec<String>,
-    /// What the file leaves open and no binding answers: one per text whose profile is not stated.
-    /// Empty when the rebuild was not attempted, so a refusal that could not be measured never
-    /// asks a user anything.
+    /// What the file leaves open and no binding answers: one per text whose profile is not stated,
+    /// and one per hole whose thread the file states beside it. Empty when the rebuild was not
+    /// attempted, so a refusal that could not be measured never asks a user anything.
     pub needs: Vec<F3dDecision>,
 }
 

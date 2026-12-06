@@ -35,6 +35,8 @@ use cadmpeg_ir::sketches::{
 };
 use cadmpeg_ir::units::FinitePoint2;
 
+use super::bindings::ThreadCandidate;
+
 /// The solved sketch geometry the neutral model admits: finite coordinates, positive radii, and
 /// the checked ellipse and reference-line directions.
 type SolvedGeometry = SketchGeometryDefinition<FinitePoint2, PositiveLength, FiniteReal, PositiveReal, ReferenceLineDirection, OrderedMajorRadius>;
@@ -446,6 +448,9 @@ pub struct F3dHole {
     pub kind: F3dHoleKind,
     /// Where it starts and the way it drills, in model space.
     pub placement: F3dHolePlacement,
+    /// The thread it states beside it, where it states one: the candidates a user chooses from, with
+    /// the hole's own [`F3dHole::thread`] stating none.
+    pub thread_candidates: Vec<ThreadCandidate>,
     /// The thread it states, where it states one.
     pub thread: F3dThreadSel,
 }
@@ -987,7 +992,7 @@ fn features_of(model: &Model, sketches: &[F3dSketch]) -> Vec<F3dFeature> {
         .map(|feature| {
             let operation = feature.evaluation.definition().operation();
             let (kind, status) = classify(feature, operation);
-            let definition = definition_of(operation, sketches, &states);
+            let definition = definition_of(feature, sketches, &states);
             F3dFeature {
                 name: name_of(feature),
                 ordinal: feature.ordinal,
@@ -1076,8 +1081,8 @@ fn base_feature_of(timeline: &mut F3dTimeline, bytes: &[u8], file: &str) {
 }
 
 /// What a feature builds, where this import has a neutral definition for its family.
-fn definition_of(operation: &FeatureOperation, sketches: &[F3dSketch], states: &InputStates) -> F3dFeatureDefinition {
-    match operation {
+fn definition_of(feature: &Feature, sketches: &[F3dSketch], states: &InputStates) -> F3dFeatureDefinition {
+    match feature.evaluation.definition().operation() {
         FeatureOperation::Sketch { sketch } => match sketch.id() {
             Some(id) => F3dFeatureDefinition::Sketch { sketch: id.as_str().to_string() },
             None => F3dFeatureDefinition::None,
@@ -1089,7 +1094,7 @@ fn definition_of(operation: &FeatureOperation, sketches: &[F3dSketch], states: &
         FeatureOperation::Revolve { construction, op } => revolved_of(construction, op, sketches),
         FeatureOperation::Fillet { groups } => filleted_of(groups, states),
         FeatureOperation::Hole { profile, profile_filter, direction, placements, shape, extent, bottom, taper_angle, .. } => {
-            F3dFeatureDefinition::Hole(hole_of(HoleStated {
+            let mut hole = hole_of(HoleStated {
                 profile: profile.as_ref(),
                 profile_filter: *profile_filter,
                 direction: direction.as_ref(),
@@ -1098,7 +1103,9 @@ fn definition_of(operation: &FeatureOperation, sketches: &[F3dSketch], states: &
                 extent: extent.as_ref(),
                 bottom: *bottom,
                 taper_angle: *taper_angle,
-            }))
+            });
+            hole.thread_candidates = thread_candidates_of(feature);
+            F3dFeatureDefinition::Hole(hole)
         }
         _ => F3dFeatureDefinition::None,
     }
@@ -1209,7 +1216,16 @@ fn hole_of(stated: HoleStated<'_>) -> F3dHole {
         HoleConstruction::Form { specification: Some(specification), .. } => thread_of(specification),
         HoleConstruction::NativeThread { .. } => F3dThreadSel::Unresolved { reason: NATIVE_THREAD.to_string() },
     };
-    F3dHole { sketch, points, termination, diameter: stated.shape.diameter().map(PositiveLength::get), kind, placement, thread }
+    F3dHole {
+        sketch,
+        points,
+        termination,
+        diameter: stated.shape.diameter().map(PositiveLength::get),
+        kind,
+        placement,
+        thread_candidates: Vec::new(),
+        thread,
+    }
 }
 
 /// The thread a hole's standard specification states, where it states one this rebuild can make: a
@@ -1243,6 +1259,28 @@ fn thread_of(specification: &HoleSpecification) -> F3dThreadSel {
         }
         HoleSpecification::Clearance { .. } => F3dThreadSel::Unresolved { reason: "its clearance-sized bore is modeled as geometry".to_string() },
     }
+}
+
+/// The threads the codec states beside a hole, as that hole's source properties carry them: the
+/// `Thread` scope this reads is outside the file's ordinal list, so the hole is where the file's
+/// thread is read.
+fn thread_candidates_of(feature: &Feature) -> Vec<ThreadCandidate> {
+    let stated = |index: usize, field: &str| {
+        let key = format!("thread:{index}:{field}");
+        feature.source_properties.iter().find(|(property, _)| property.as_str() == key).map(|(_, value)| value.clone())
+    };
+    let mut candidates = Vec::new();
+    let mut index = 0;
+    while let Some(designation) = stated(index, "designation") {
+        candidates.push(ThreadCandidate {
+            designation,
+            class: stated(index, "class"),
+            depth: stated(index, "depth").and_then(|depth| depth.parse().ok()),
+            modeled: stated(index, "modeled").is_some_and(|modeled| modeled == "true"),
+        });
+        index = index.saturating_add(1);
+    }
+    candidates
 }
 
 /// A fillet's edges, radii and law, where the file states them as this rebuild can make: one group

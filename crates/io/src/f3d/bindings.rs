@@ -14,15 +14,18 @@
 //! binding that does not reproduce the file is refused like any other difference, and the rebuild
 //! never asks again for a text a binding already answers.
 //!
-//! The threads a hole states arrive with the same shape ([`ThreadBinding`]) once this import reads
-//! them.
+//! The threads a hole carries arrive the same way ([`ThreadBinding`]): the file states one beside
+//! the hole, in a scope of its own, and never as the hole's thread, so the hole asks which thread it
+//! carries and the answer states it.
 
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
 use super::rebuild::{F3dMetric, F3dNativeDesign, F3dRebuildRefusal};
-use super::timeline::{F3dCurve, F3dCurveGeometry, F3dFontWeight, F3dSketch, F3dTextAlign, F3dTextVAlign, F3dTimeline};
+use super::timeline::{
+    F3dCurve, F3dCurveGeometry, F3dFeatureDefinition, F3dFontWeight, F3dSketch, F3dTextAlign, F3dTextVAlign, F3dThreadSel, F3dTimeline,
+};
 
 /// What a user has stated about a `.f3d` file's history, over the file's own reading of it.
 ///
@@ -52,9 +55,8 @@ pub struct TextBinding {
     pub profile: Vec<String>,
 }
 
-/// The thread a hole of the file carries, where the file states one without the standard it belongs
-/// to. Nothing reads it yet: the reader states no thread decision until it states what a hole's
-/// thread candidates are, which comes with the threads this import does not carry.
+/// The thread a hole of the file carries, where the file states one beside the hole in a scope of
+/// its own: the hole's own construction states no specification.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadBinding {
@@ -86,7 +88,7 @@ pub enum F3dDecision {
         /// The loops of its sketch, each with the box its curves bound: which one the letters are.
         profiles: Vec<ProfileCandidate>,
     },
-    /// A hole whose thread the file states without the standard behind it.
+    /// A hole, and the thread the file states beside the hole.
     ThreadOnHole {
         /// The hole's feature, by the name the timeline gives it.
         hole: String,
@@ -132,11 +134,19 @@ pub struct ProfileCandidate {
     pub bbox: Option<[f64; 4]>,
 }
 
-/// What a hole's thread could be, where the file states a thread without its standard. Empty until
-/// this import reads the threads it does not carry.
+/// What a hole's thread could be, where the file states a thread beside the hole rather than on it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ThreadCandidate {}
+pub struct ThreadCandidate {
+    /// The thread's designation, as it is written on a drawing: `M6x1` and the like.
+    pub designation: String,
+    /// The tolerance class the thread is cut to, where the file states one.
+    pub class: Option<String>,
+    /// How deep the thread is cut, in millimetres; `None` for a thread through the hole.
+    pub depth: Option<f64>,
+    /// Whether the file's own geometry already holds the helical form.
+    pub modeled: bool,
+}
 
 /// The loop the letters of a text are, as the rebuild states it: the curves the user bound to the
 /// text, and the link the rebuild drew those letters with.
@@ -212,6 +222,24 @@ fn text_profile_decision(source: &F3dSketch, text: &F3dCurve) -> Option<F3dDecis
         })
         .collect();
     Some(F3dDecision::TextProfile { sketch: source.id.clone(), text: candidate, profiles })
+}
+
+/// The decision one hole asks: the threads the file states beside it, which a user chooses from. A
+/// hole the file states a thread on, or one it states no candidate beside, asks nothing; nor does a
+/// hole a binding already answers, so a failed attempt never asks again.
+pub(super) fn thread_decisions(timeline: &F3dTimeline, bindings: &F3dBindings) -> Vec<F3dDecision> {
+    let mut decisions = Vec::new();
+    for feature in &timeline.features {
+        let F3dFeatureDefinition::Hole(hole) = &feature.definition else { continue };
+        if !matches!(hole.thread, F3dThreadSel::None) || hole.thread_candidates.is_empty() {
+            continue;
+        }
+        if bindings.threads.iter().any(|binding| binding.hole == feature.name) {
+            continue;
+        }
+        decisions.push(F3dDecision::ThreadOnHole { hole: feature.name.clone(), candidates: hole.thread_candidates.clone() });
+    }
+    decisions
 }
 
 /// The box the file's own text frame bounds about `text`, where the file states a frame: the
