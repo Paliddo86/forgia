@@ -43,3 +43,12 @@ Inventor, Alias and Tinkercad are trademarks of Autodesk, Inc.; SolidWorks and C
 trademarks of Dassault Systèmes; Onshape and Creo are trademarks of PTC; Blender is a trademark
 of the Blender Foundation. Product names appear only to describe compatibility, such as the mouse
 navigation presets in Preferences › Navigation and file formats from public specifications.
+
+This fork (Forgia)
+
+Forgia is an unofficial fork of SolidCraft, based on SolidCraft 0.58.3. It is not made, sponsored or
+endorsed by the SolidCraft maintainers. The fork replaces the name the application shows, its icon
+and its default themes with its own; all code stays under the MIT License or the Apache License,
+Version 2.0, at your option, and every copyright and licence notice above stays in force unchanged.
+SolidCraft's brand assets (its name, logo, app icon and brand kit) are neither used nor redistributed
+by the fork, which has its own name, icon and themes. Forgia is not affiliated with Autodesk.

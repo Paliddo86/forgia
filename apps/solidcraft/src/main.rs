@@ -1599,7 +1599,7 @@ fn tickets_call(r: &solidcraft_ui_egui::agent_chat::backend::HttpRequest) -> Res
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(r.timeout_s.clamp(1, 3600))))
         .timeout_connect(Some(Duration::from_secs(10)))
-        .user_agent(concat!("SolidCraft/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Forgia/", env!("CARGO_PKG_VERSION")))
         .max_redirects(0)
         .build()
         .into();
@@ -1801,7 +1801,7 @@ fn app_viewport(custom_titlebar: bool) -> Result<egui::ViewportBuilder, eframe::
     #[cfg(not(target_os = "macos"))]
     let icon =
         egui::IconData { rgba: app_icon::rgba(64).map_err(|e| eframe::Error::AppCreation(std::io::Error::other(e).into()))?, width: 64, height: 64 };
-    Ok(solidcraft_ui_egui::window_chrome::viewport("SolidCraft", APP_ID, custom_titlebar).with_icon(icon))
+    Ok(solidcraft_ui_egui::window_chrome::viewport("Forgia", APP_ID, custom_titlebar).with_icon(icon))
 }
 
 /// The window's app id: it names the desktop entry, so it is the packages' reverse-DNS id.
@@ -1862,7 +1862,7 @@ fn main() -> eframe::Result {
     // A start after a crash: open what the crashed run had open.
     let restart = watchdog::claim().flatten();
     #[cfg(target_os = "macos")]
-    objc2_foundation::NSProcessInfo::processInfo().setProcessName(objc2_foundation::ns_string!("SolidCraft"));
+    objc2_foundation::NSProcessInfo::processInfo().setProcessName(objc2_foundation::ns_string!("Forgia"));
     mark("main");
     // The kernel's fix set, named to solidcore-ops before any call runs on it.
     solidcraft_engine::kernel::start();
@@ -2706,7 +2706,7 @@ fn main() -> eframe::Result {
     let result = if own_runner {
         own_runner::run(options, make, own_x11, &own_wake)
     } else {
-        eframe::run_native("SolidCraft", options, Box::new(move |cc| make(cc, None).map(|app| Box::new(app) as Box<dyn eframe::App>)))
+        eframe::run_native("Forgia", options, Box::new(move |cc| make(cc, None).map(|app| Box::new(app) as Box<dyn eframe::App>)))
     };
     control_server::remove_token_file();
     single_instance::stop();
@@ -2961,13 +2961,13 @@ fn no_window(
         }
     }
     let message = if explicit {
-        format!("SolidCraft could not open its window with WGPU_BACKEND.\n\n{error}\n\nChange or remove WGPU_BACKEND to try another graphics API.")
+        format!("Forgia could not open its window with WGPU_BACKEND.\n\n{error}\n\nChange or remove WGPU_BACKEND to try another graphics API.")
     } else {
         startup::no_window_message(&error.to_string(), settings)
     };
     let _ = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
-        .set_title("SolidCraft could not start")
+        .set_title("Forgia could not start")
         .set_description(message)
         .set_buttons(rfd::MessageButtons::Ok)
         .show();

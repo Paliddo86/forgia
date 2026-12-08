@@ -615,9 +615,9 @@ pub fn crash_draft(report: &serde_json::Value) -> Draft {
     let what = match kind {
         Some("command_panic") => "An internal error stopped a command (the design was left unchanged)",
         Some("kernel_panic_recovered") => "The geometry kernel hit an internal error (caught; the operation failed)",
-        Some("device_lost_recovered") => "The graphics device was lost and SolidCraft made a new one (nothing closed)",
-        Some("unclean_exit") => "An earlier SolidCraft session ended without recording a clean exit",
-        _ => "SolidCraft hit an internal error",
+        Some("device_lost_recovered") => "The graphics device was lost and Forgia made a new one (nothing closed)",
+        Some("unclean_exit") => "An earlier Forgia session ended without recording a clean exit",
+        _ => "Forgia hit an internal error",
     };
     let detection = if kind == Some("unclean_exit") {
         "\n\nDetected on a later launch; the exact exit time was not recorded. A system shutdown or forced stop can also cause an unclean exit."
@@ -660,7 +660,7 @@ pub fn crash_draft(report: &serde_json::Value) -> Draft {
         },
         s("id"),
         block(&format!(
-            "SolidCraft {} ({}, built {})\nOS: {} {}\n{}",
+            "Forgia {} ({}, built {})\nOS: {} {}\n{}",
             field(app, "version"),
             field(app, "commit"),
             field(app, "built"),
@@ -1401,7 +1401,7 @@ mod tests {
         for label in [
             "Open GitHub issue form",
             "Copy report",
-            "SolidCraft cannot submit reports directly. Submit on GitHub; no token is needed in the app.",
+            "Forgia cannot submit reports directly. Submit on GitHub; no token is needed in the app.",
             "If you are offline or GitHub does not open, use Copy report and keep the text to submit later.",
         ] {
             assert!(h.widget(label).is_some(), "missing submission action or explanation: {label}");

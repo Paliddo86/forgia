@@ -347,7 +347,7 @@ pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
 fn tick_send(app: &mut SolveApp) {
     let Some(mut s) = app.tickets.sending.take() else { return };
     let Some(http) = app.services.tickets_http.clone() else {
-        fail(app, &s, "this build of SolidCraft cannot reach the ticket server".into());
+        fail(app, &s, "this build of Forgia cannot reach the ticket server".into());
         return;
     };
     let token = s.draft.as_ref().map(|d| d.upload_token.clone()).unwrap_or_default();

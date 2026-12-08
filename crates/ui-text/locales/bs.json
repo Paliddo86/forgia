@@ -33,7 +33,7 @@
   "prefs.graphics_card": "Grafička kartica",
   "prefs.graphics_card_auto": "Automatski",
   "prefs.graphics_card_missing": "Sačuvana grafička kartica nije dostupna; koristi se Automatski.",
-  "prefs.graphics_card_restart": "Stupa na snagu nakon ponovnog pokretanja SolidCrafta. WGPU_ADAPTER_NAME ima prednost nad ovim izborom.",
+  "prefs.graphics_card_restart": "Stupa na snagu nakon ponovnog pokretanja Forgiaa. WGPU_ADAPTER_NAME ima prednost nad ovim izborom.",
   "prefs.graphics_card_unused": "Sačuvana grafička kartica nije korištena za ovaj prozor; kartica koja se koristi prikazana je u Pomoć › O programu i u statusnoj traci. Pokušajte s opcijom Automatski ili postavite WGPU_ADAPTER_NAME na jedinstveni dio naziva kartice.",
   "prefs.history_origin_bodies_note": "Vremenska traka lijevo ili ispod stabla modela počinje folderom Tijela aktivne komponente i Ishodištem, s njihovim okom i menijima kao u stablu modela. Vremenska traka na dnu ostaje nepromijenjena.",
   "prefs.history_play_button_note": "Postavlja Reprodukuj vremensku traku između Idi korak nazad i Idi korak naprijed u kontrolama vremenske trake. Možete i kliknuti desnim tasterom na kontrole da ga prikažete ili sakrijete.",

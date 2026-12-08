@@ -26,7 +26,7 @@
   "prefs.graphics_card": "Placa gráfica",
   "prefs.graphics_card_auto": "Automática",
   "prefs.graphics_card_missing": "A placa gráfica guardada não está disponível; é usada a opção Automática.",
-  "prefs.graphics_card_restart": "Entra em vigor depois de reiniciar o SolidCraft. WGPU_ADAPTER_NAME substitui esta escolha.",
+  "prefs.graphics_card_restart": "Entra em vigor depois de reiniciar o Forgia. WGPU_ADAPTER_NAME substitui esta escolha.",
   "prefs.history_origin_bodies_note": "O Histórico à esquerda ou por baixo do navegador começa com a pasta Corpos e a Origem do componente ativo, com os respetivos olhos e menus como no navegador. O Histórico em baixo não muda.",
   "prefs.history_sketches": "Esboços",
   "prefs.history_sketches_in_order": "Por ordem",

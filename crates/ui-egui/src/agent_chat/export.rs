@@ -36,7 +36,7 @@ pub(super) fn export_dialog(chat: &mut AgentChat, ctx: &egui::Context) {
 /// Export messages in display order. Tool calls and notices require a separate choice.
 pub(super) fn markdown_snapshot(items: &[Item], include_tools: bool) -> String {
     let mut output =
-        String::from("# SolidCraft Assistant conversation\n\n> Snapshot of the retained conversation. Earlier messages may have been discarded.\n\n");
+        String::from("# Forgia Assistant conversation\n\n> Snapshot of the retained conversation. Earlier messages may have been discarded.\n\n");
     if include_tools {
         output.push_str(
             "> This export includes retained tool calls, results and notices. Review it for paths and other sensitive data before sharing.\n\n",

@@ -753,7 +753,7 @@ pub fn bind_at(app: &mut SolveApp, id: &str, slot: Option<usize>, key: &str, rep
     let canonical = if key.is_empty() { String::new() } else { canonical_key(key).ok_or("unknown shortcut key")? };
     let key = canonical.as_str();
     if reserved_for(id, key) {
-        return Err(format!("{key} is used by SolidCraft itself"));
+        return Err(format!("{key} is used by Forgia itself"));
     }
     let mut list = keys(app, id);
     if slot.is_some_and(|n| n >= list.len()) && list.len() >= MAX_KEYS {

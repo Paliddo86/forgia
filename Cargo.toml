@@ -10,8 +10,8 @@ version = "0.58.3"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
-authors = ["SolidCraft contributors"]
-repository = "https://github.com/bherbruck/solidcraft"
+authors = ["Forgia contributors"]
+repository = "https://github.com/Paliddo86/solidcraft"
 
 [workspace.dependencies]
 robust = "1.2"

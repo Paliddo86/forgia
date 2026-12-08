@@ -391,10 +391,10 @@ mod tests {
         h.frames(6);
         assert!(h.app.crashes.open, "unclean exits still alert the user");
         let status = &h.app.status.as_ref().unwrap().0;
-        assert!(status.contains("earlier SolidCraft session"), "{status}");
+        assert!(status.contains("earlier Forgia session"), "{status}");
         assert!(status.contains("detected at startup"), "{status}");
         assert!(crate::scenario::handle_at("dialog:cell:Detected 2026-10-12 16:23:41 UTC  Closed unexpectedly  ×2").is_some());
-        assert!(h.widget("SolidCraft closed unexpectedly").is_some());
+        assert!(h.widget("Forgia closed unexpectedly").is_some());
         assert!(h.widget("12 Oct, 16:23 · happened 2 times").is_some());
         h.step(&json!({"click":{"handle":format!("dialog:card:{id}:toggle")}})).unwrap();
         h.frames(2);
@@ -658,7 +658,7 @@ mod tests {
         let id = "20261012-162341-bb60791ed6692f1d";
         assert!(!h.app.crashes.expanded.contains(id));
         assert!(crate::scenario::rect_of(&format!("dialog:card:{id}:version")).is_none());
-        assert!(h.widget("SolidCraft closed unexpectedly").is_some());
+        assert!(h.widget("Forgia closed unexpectedly").is_some());
         assert!(h.widget("12 Oct, 16:23 · happened 2 times · while running Fillet").is_some());
         h.step(&json!({"click":{"handle":format!("dialog:card:{id}:toggle")}})).unwrap();
         h.frames(3);

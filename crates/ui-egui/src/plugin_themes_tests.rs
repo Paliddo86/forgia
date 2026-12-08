@@ -151,7 +151,7 @@ fn removing_a_plugin_resets_its_day_and_night_themes() {
     std::fs::remove_dir_all(dir.join("tints")).unwrap();
     h.app.plugin_themes.signature = None;
     crate::plugins::tick(&mut h.app, &h.ctx, true);
-    assert_eq!((h.app.preferences.theme_day.as_str(), h.app.preferences.theme_night.as_str()), ("light", "dark"));
+    assert_eq!((h.app.preferences.theme_day.as_str(), h.app.preferences.theme_night.as_str()), ("forgia-light", "forgia-dark"));
 }
 
 /// A slot that holds a built-in theme is left alone when a plugin goes.
@@ -165,5 +165,5 @@ fn removing_a_plugin_leaves_other_day_and_night_themes() {
     std::fs::remove_dir_all(dir.join("tints")).unwrap();
     h.app.plugin_themes.signature = None;
     crate::plugins::tick(&mut h.app, &h.ctx, true);
-    assert_eq!((h.app.preferences.theme_day.as_str(), h.app.preferences.theme_night.as_str()), ("akari", "dark"));
+    assert_eq!((h.app.preferences.theme_day.as_str(), h.app.preferences.theme_night.as_str()), ("akari", "forgia-dark"));
 }

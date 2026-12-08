@@ -11,6 +11,24 @@
   model through the built-in MCP server.
 </p>
 
+## What this fork changes
+
+Forgia is an unofficial fork of [SolidCraft](https://github.com/tangency-labs/solidcraft). This branch
+changes how the application presents itself; the geometry kernel, the design format and the commands
+are still upstream's.
+
+| | |
+|---|---|
+| Name and branding | **Forgia** (this fork). The upstream project is SolidCraft; identifiers, data paths and binaries keep their `solidcraft` names |
+| Default theme | The dark red/black "Forgia" themes, day and night (`forgia-dark`, `forgia-light`) |
+| `.f3d` import | Planned, next step: reading Autodesk Fusion 360 `.f3d` archives. Not in this branch |
+| CAM | Planned: a machining CAM section, which upstream does not have. Not in this branch |
+
+This fork is based on SolidCraft 0.58.3. The code stays MIT OR Apache-2.0 and the upstream copyright
+notices are kept in [`NOTICE`](NOTICE); SolidCraft's brand assets (its name, logo, app icon and brand
+kit) are not used, because Forgia has its own name, icon and themes. Forgia is not affiliated with,
+sponsored by or endorsed by the SolidCraft maintainers, and it is not affiliated with Autodesk.
+
 <div align="center">
 
 [![Download for Windows][badge-windows]][windows-msi]

@@ -333,7 +333,7 @@ fn hello() -> Vec<u8> {
     map(&[
         ("type", Pack::str("hello")),
         ("proto", Pack::str(PROTO)),
-        ("client_name", Pack::str("SolidCraft")),
+        ("client_name", Pack::str("Forgia")),
         ("client_version", Pack::str(env!("CARGO_PKG_VERSION"))),
         ("target", Pack::Map(vec![(Pack::str("pid"), Pack::Uint(u64::from(std::process::id())))])),
     ])
@@ -990,7 +990,7 @@ mod tests {
         let mut peer = Peer::accept(&listener);
         let hello = peer.expect("hello");
         assert_eq!(get(&hello, "proto").as_str(), Some(PROTO));
-        assert_eq!(get(&hello, "client_name").as_str(), Some("SolidCraft"));
+        assert_eq!(get(&hello, "client_name").as_str(), Some("Forgia"));
         let Pack::Map(target) = get(&hello, "target") else { panic!("no target") };
         assert_eq!(get(target, "pid").as_u64(), Some(u64::from(std::process::id())));
         assert_eq!(get(&peer.expect("focus"), "focused"), &Pack::Bool(true));

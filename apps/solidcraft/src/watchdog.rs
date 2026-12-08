@@ -637,17 +637,17 @@ pub fn note(restart: &Restart, behind: Option<usize>, dead: Option<&solidcraft_e
     let mut note = if restart.restore {
         match dead {
             Some(d) if d.complete && d.changes_since_copy == 0 && behind == Some(0) => {
-                format!("SolidCraft restarted after {what}; nothing was lost.")
+                format!("Forgia restarted after {what}; nothing was lost.")
             }
             Some(d) if d.complete && d.changes_since_copy > 0 => format!(
-                "SolidCraft restarted after {what}. Your designs are back as last copied; the last {} before the crash may not be in them.",
+                "Forgia restarted after {what}. Your designs are back as last copied; the last {} before the crash may not be in them.",
                 if d.changes_since_copy == 1 { "change".to_string() } else { format!("{} changes", d.changes_since_copy) }
             ),
-            _ => format!("SolidCraft restarted after {what}. Your designs are back as last copied, which may miss the last changes."),
+            _ => format!("Forgia restarted after {what}. Your designs are back as last copied, which may miss the last changes."),
         }
     } else {
         format!(
-            "SolidCraft crashed {} times within {} minutes, so this start doesn't reopen your designs by itself: their unsaved changes are offered for recovery.",
+            "Forgia crashed {} times within {} minutes, so this start doesn't reopen your designs by itself: their unsaved changes are offered for recovery.",
             restart.crashed.len(),
             WINDOW_SECS / 60
         )
@@ -916,7 +916,7 @@ mod tests {
         let run = Run { pid: 1, from: 1, to: 2 };
         let restart = Restart { crashed: vec![run], restore: true, software: false, graphics: Some(true) };
         let nothing = solidcraft_engine::crash::DeadSession { complete: true, ..Default::default() };
-        assert_eq!(note(&restart, Some(0), Some(&nothing)), "SolidCraft restarted after a graphics driver crash; nothing was lost.");
+        assert_eq!(note(&restart, Some(0), Some(&nothing)), "Forgia restarted after a graphics driver crash; nothing was lost.");
         // A copy behind (another tab's still being written), or no record: not "nothing".
         assert!(note(&restart, Some(1), Some(&nothing)).contains("may miss the last changes"));
         assert!(note(&restart, None, Some(&nothing)).contains("may miss the last changes"));
@@ -925,7 +925,7 @@ mod tests {
         assert!(note(&restart, Some(0), None).contains("may miss the last changes"));
         let software = Restart { software: true, graphics: None, ..restart.clone() };
         let text = note(&software, Some(0), Some(&nothing));
-        assert!(text.starts_with("SolidCraft restarted after a crash; nothing was lost."), "{text}");
+        assert!(text.starts_with("Forgia restarted after a crash; nothing was lost."), "{text}");
         assert!(text.contains("software rendering"), "{text}");
         let offer = Restart { restore: false, crashed: vec![run; 3], ..restart };
         assert!(note(&offer, None, None).contains("crashed 3 times within 10 minutes"));

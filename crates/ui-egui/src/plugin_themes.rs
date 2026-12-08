@@ -51,11 +51,11 @@ pub(crate) fn sync(app: &mut SolveApp) {
         && crate::theme_files::find(&app.preferences.theme, &app.preferences.custom_themes).is_none()
     {
         let theme = id.rsplit('/').next().unwrap_or_default().to_owned();
-        app.preferences.theme = "dark".into();
+        app.preferences.theme = "forgia-dark".into();
         app.ui.dark = true;
         app.set_status(tr!("prefs.plugin_theme_unavailable", name = theme.as_str()), true);
     }
-    for (slot, default) in [(&mut app.preferences.theme_day, "light"), (&mut app.preferences.theme_night, "dark")] {
+    for (slot, default) in [(&mut app.preferences.theme_day, "forgia-light"), (&mut app.preferences.theme_night, "forgia-dark")] {
         if removed(slot, &plugins) {
             *slot = default.into();
         }

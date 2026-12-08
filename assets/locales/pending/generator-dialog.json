@@ -1,7 +1,7 @@
 {
   "en": {
     "Ordering Code": "Ordering Code",
-    "help.generator.insert": "Makes a part from a manufacturer's ordering code, using a generator package you have installed. Type the code, check what SolidCraft read from it, and insert the part as its own component. Use it instead of looking up the sizes and modeling the part yourself.",
+    "help.generator.insert": "Makes a part from a manufacturer's ordering code, using a generator package you have installed. Type the code, check what Forgia read from it, and insert the part as its own component. Use it instead of looking up the sizes and modeling the part yourself.",
     "ui.generator.code": "Ordering code",
     "ui.generator.code_hint": "for example TN20-M4",
     "ui.generator.configuration": "Configuration",
@@ -23,7 +23,7 @@
   },
   "de": {
     "Ordering Code": "Bestellcode",
-    "help.generator.insert": "Erzeugt ein Teil aus dem Bestellcode eines Herstellers, mit einem installierten Generatorpaket. Geben Sie den Code ein, prüfen Sie, was SolidCraft daraus gelesen hat, und fügen Sie das Teil als eigene Komponente ein. Nutzen Sie es, statt Maße nachzuschlagen und das Teil selbst zu modellieren.",
+    "help.generator.insert": "Erzeugt ein Teil aus dem Bestellcode eines Herstellers, mit einem installierten Generatorpaket. Geben Sie den Code ein, prüfen Sie, was Forgia daraus gelesen hat, und fügen Sie das Teil als eigene Komponente ein. Nutzen Sie es, statt Maße nachzuschlagen und das Teil selbst zu modellieren.",
     "ui.generator.code": "Bestellcode",
     "ui.generator.code_hint": "zum Beispiel TN20-M4",
     "ui.generator.configuration": "Konfiguration",
@@ -45,7 +45,7 @@
   },
   "ja": {
     "Ordering Code": "注文コード",
-    "help.generator.insert": "インストール済みのジェネレーターパッケージを使い、メーカーの注文コードから部品を作成します。コードを入力し、SolidCraft が読み取った内容を確認してから、部品を独立したコンポーネントとして挿入します。寸法を調べて自分でモデリングする代わりに使えます。",
+    "help.generator.insert": "インストール済みのジェネレーターパッケージを使い、メーカーの注文コードから部品を作成します。コードを入力し、Forgia が読み取った内容を確認してから、部品を独立したコンポーネントとして挿入します。寸法を調べて自分でモデリングする代わりに使えます。",
     "ui.generator.code": "注文コード",
     "ui.generator.code_hint": "例: TN20-M4",
     "ui.generator.configuration": "構成",
@@ -67,7 +67,7 @@
   },
   "ko": {
     "Ordering Code": "주문 코드",
-    "help.generator.insert": "설치된 생성기 패키지로 제조사의 주문 코드에서 부품을 만듭니다. 코드를 입력하고 SolidCraft가 읽어 낸 내용을 확인한 뒤 부품을 독립된 컴포넌트로 삽입합니다. 치수를 찾아 직접 모델링하는 대신 사용하세요.",
+    "help.generator.insert": "설치된 생성기 패키지로 제조사의 주문 코드에서 부품을 만듭니다. 코드를 입력하고 Forgia가 읽어 낸 내용을 확인한 뒤 부품을 독립된 컴포넌트로 삽입합니다. 치수를 찾아 직접 모델링하는 대신 사용하세요.",
     "ui.generator.code": "주문 코드",
     "ui.generator.code_hint": "예: TN20-M4",
     "ui.generator.configuration": "Configuration",
@@ -89,7 +89,7 @@
   },
   "vi": {
     "Ordering Code": "Mã đặt hàng",
-    "help.generator.insert": "Tạo chi tiết từ mã đặt hàng của nhà sản xuất, bằng gói bộ tạo bạn đã cài. Nhập mã, kiểm tra những gì SolidCraft đọc được, rồi chèn chi tiết thành một thành phần riêng. Dùng thay cho việc tra kích thước và tự dựng mô hình.",
+    "help.generator.insert": "Tạo chi tiết từ mã đặt hàng của nhà sản xuất, bằng gói bộ tạo bạn đã cài. Nhập mã, kiểm tra những gì Forgia đọc được, rồi chèn chi tiết thành một thành phần riêng. Dùng thay cho việc tra kích thước và tự dựng mô hình.",
     "ui.generator.code": "Mã đặt hàng",
     "ui.generator.code_hint": "ví dụ TN20-M4",
     "ui.generator.configuration": "Configuration",
@@ -111,7 +111,7 @@
   },
   "zh": {
     "Ordering Code": "订货代码",
-    "help.generator.insert": "使用已安装的生成器包，根据制造商的订货代码生成零件。输入代码，查看 SolidCraft 读取的内容，再把零件作为独立组件插入。可替代自行查尺寸和建模。",
+    "help.generator.insert": "使用已安装的生成器包，根据制造商的订货代码生成零件。输入代码，查看 Forgia 读取的内容，再把零件作为独立组件插入。可替代自行查尺寸和建模。",
     "ui.generator.code": "订货代码",
     "ui.generator.code_hint": "例如 TN20-M4",
     "ui.generator.configuration": "Configuration",
@@ -133,7 +133,7 @@
   },
   "ar": {
     "Ordering Code": "رمز الطلب",
-    "help.generator.insert": "ينشئ قطعة من رمز طلب الشركة المصنّعة باستخدام حزمة مولّد مثبّتة لديك. اكتب الرمز، وراجع ما قرأه SolidCraft منه، ثم أدرج القطعة كمكوّن مستقل. استخدمه بدلاً من البحث عن الأبعاد ونمذجة القطعة بنفسك.",
+    "help.generator.insert": "ينشئ قطعة من رمز طلب الشركة المصنّعة باستخدام حزمة مولّد مثبّتة لديك. اكتب الرمز، وراجع ما قرأه Forgia منه، ثم أدرج القطعة كمكوّن مستقل. استخدمه بدلاً من البحث عن الأبعاد ونمذجة القطعة بنفسك.",
     "ui.generator.code": "رمز الطلب",
     "ui.generator.code_hint": "مثال: TN20-M4",
     "ui.generator.configuration": "Configuration",
@@ -155,7 +155,7 @@
   },
   "he": {
     "Ordering Code": "קוד הזמנה",
-    "help.generator.insert": "יוצר חלק מקוד ההזמנה של היצרן, באמצעות חבילת מחולל שהתקנת. הקלד את הקוד, בדוק מה SolidCraft קרא ממנו, והוסף את החלק כרכיב נפרד. השתמש בזה במקום לחפש מידות ולבנות את החלק בעצמך.",
+    "help.generator.insert": "יוצר חלק מקוד ההזמנה של היצרן, באמצעות חבילת מחולל שהתקנת. הקלד את הקוד, בדוק מה Forgia קרא ממנו, והוסף את החלק כרכיב נפרד. השתמש בזה במקום לחפש מידות ולבנות את החלק בעצמך.",
     "ui.generator.code": "קוד הזמנה",
     "ui.generator.code_hint": "לדוגמה TN20-M4",
     "ui.generator.configuration": "Configuration",

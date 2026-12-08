@@ -19,7 +19,7 @@ const APP_SVG: &str = include_str!("../../../../assets/branding/logo/solidcraft-
 /// looked up when the page is sent).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
-    /// The environment's name, in the header next to "SolidCraft".
+    /// The environment's name, in the header next to "Forgia".
     pub name: String,
     /// The keys 1–12 that have a job, in order.
     pub tiles: Vec<Tile>,
@@ -114,7 +114,7 @@ pub fn messages(page: &Page) -> Vec<ClientMessage> {
             commands.push(command);
         }
     }
-    messages.push(ClientMessage::SetCommands { app: App::new("SolidCraft").with_icon(APP_ICON), commands });
+    messages.push(ClientMessage::SetCommands { app: App::new("Forgia").with_icon(APP_ICON), commands });
     messages.push(environments(page));
     messages.push(ClientMessage::SetEnvironment { id: ENVIRONMENT.into() });
     messages
@@ -246,7 +246,7 @@ mod tests {
         assert!(lines[1].contains(r#""id":"prefs_mouse3d""#) && lines[1].contains("<svg"), "{}", lines[1]);
         assert_eq!(
             lines[2].trim_end(),
-            r#"{"type":"set_commands","app":{"name":"SolidCraft","icon":"solidcraft"},"commands":[{"id":"settings","label":"Settings","icon":"prefs_mouse3d"},{"id":"view.front","label":"View(\"front\")"}]}"#
+            r#"{"type":"set_commands","app":{"name":"Forgia","icon":"solidcraft"},"commands":[{"id":"settings","label":"Settings","icon":"prefs_mouse3d"},{"id":"view.front","label":"View(\"front\")"}]}"#
         );
         assert_eq!(
             lines[3].trim_end(),

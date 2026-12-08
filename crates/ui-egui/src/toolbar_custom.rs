@@ -720,7 +720,7 @@ pub const MAX_IMPORT_BYTES: usize = 1 << 20;
 
 pub fn import(app: &mut SolveApp, v: &Value) -> Result<(), String> {
     if v.get("format").and_then(Value::as_str) != Some("solidcraft-shortcuts/1") {
-        return Err("not a SolidCraft shortcuts file".into());
+        return Err("not a Forgia shortcuts file".into());
     }
     let navigation_bar = v
         .get("navigation_bar")

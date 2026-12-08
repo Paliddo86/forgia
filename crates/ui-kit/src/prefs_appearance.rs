@@ -47,9 +47,9 @@ impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
             color_vision: ColorVision::Off,
-            theme: "dark".into(),
-            theme_day: "light".into(),
-            theme_night: "dark".into(),
+            theme: "forgia-dark".into(),
+            theme_day: "forgia-light".into(),
+            theme_night: "forgia-dark".into(),
             ui_font: String::new(),
             ui_scale: 1.0,
         }

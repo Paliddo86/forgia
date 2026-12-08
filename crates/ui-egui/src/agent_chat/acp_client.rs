@@ -282,7 +282,7 @@ impl AcpBackend {
             }
             Incoming::ModeChanged(_) | Incoming::ModelChanged(_) | Incoming::ConfigOptions { .. } | Incoming::Usage { .. } => {}
             Incoming::Unsupported { rpc, method } => {
-                self.send(&acp::reply_error(rpc, acp::METHOD_NOT_FOUND, &format!("SolidCraft does not serve `{method}`")));
+                self.send(&acp::reply_error(rpc, acp::METHOD_NOT_FOUND, &format!("Forgia does not serve `{method}`")));
             }
             Incoming::Ignored => {}
         }

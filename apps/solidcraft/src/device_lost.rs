@@ -90,7 +90,7 @@ pub fn note(software: bool, out_of_memory: bool, reason: Option<&str>, unkept: O
     let unsaved = first.next().map(|c| c.to_uppercase().chain(first).collect::<String>()).unwrap_or_default();
     let cause =
         if out_of_memory { "Graphics or system memory ran out" } else { "The graphics device was reset (the graphics driver stopped responding)" };
-    let mut note = format!("{cause}, so SolidCraft closed and started again. {unsaved}.");
+    let mut note = format!("{cause}, so Forgia closed and started again. {unsaved}.");
     if software {
         note.push_str(" This start uses software rendering, which doesn't depend on the graphics driver.");
     }

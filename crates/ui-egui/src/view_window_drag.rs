@@ -797,7 +797,7 @@ fn native_preview_scale(ctx: &Context) -> Option<f32> {
 
 fn native_preview_builder(position: Pos2, size: egui::Vec2, visible: bool, owner: egui::ViewportId) -> egui::ViewportBuilder {
     crate::window_chrome::popout_viewport(egui::ViewportBuilder::default(), owner)
-        .with_title("SolidCraft")
+        .with_title("Forgia")
         .with_decorations(false)
         .with_resizable(false)
         .with_active(false)

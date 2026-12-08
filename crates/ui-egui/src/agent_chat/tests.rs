@@ -8684,7 +8684,7 @@ fn markdown_snapshot_preserves_retained_message_bodies_in_order() {
     assert_eq!(
         snapshot,
         format!(
-            "# SolidCraft Assistant conversation\n\n> Snapshot of the retained conversation. Earlier messages may have been discarded.\n\n\
+            "# Forgia Assistant conversation\n\n> Snapshot of the retained conversation. Earlier messages may have been discarded.\n\n\
              ## User\n\n{prompt}\n\n## Assistant\n\n{reply}\n\n## Assistant\n\n \t\n  \n\n## User\n\n\n\n"
         )
     );

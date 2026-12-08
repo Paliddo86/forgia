@@ -1384,7 +1384,7 @@ fn start_driver_client(ctx: &Context, shared: &Arc<Mutex<Reading>>) {
     use solidcraft_3dx_client::Event;
     let (ctx, shared) = (ctx.clone(), Arc::clone(shared));
     let started = solidcraft_3dx_client::start(
-        "SolidCraft",
+        "Forgia",
         move |event| match event {
             Event::DeviceAdded => {
                 DRIVER_CONNECTED.store(true, Ordering::Relaxed);
@@ -2977,7 +2977,7 @@ mod tests {
         assert_eq!(
             sent[1..],
             [
-                r#"{"type":"set_commands","app":{"name":"SolidCraft","icon":"solidcraft"},"commands":[{"id":"settings","label":"Settings"}]}"#,
+                r#"{"type":"set_commands","app":{"name":"Forgia","icon":"solidcraft"},"commands":[{"id":"settings","label":"Settings"}]}"#,
                 r#"{"type":"set_environments","environments":[{"id":"buttons","name":"Buttons","keys":{"1":"settings"}}]}"#,
                 r#"{"type":"set_environment","id":"buttons"}"#,
                 r#"{"type":"focus","on":true}"#,

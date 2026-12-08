@@ -23,7 +23,7 @@ pub(crate) fn in_window(ctx: &Context, id: ViewportId, scale: f32, show: impl Fn
 
 impl egui::Plugin for WindowScale {
     fn debug_name(&self) -> &'static str {
-        "SolidCraft pop-out interface scale"
+        "Forgia pop-out interface scale"
     }
 
     fn input_hook(&mut self, _: &Context, input: &mut RawInput) {

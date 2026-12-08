@@ -5357,7 +5357,7 @@ mod tests {
     #[test]
     fn theme_slots_default_persist_allow_command_access_and_restore_with_appearance() {
         let mut h = crate::scenario::Harness::new();
-        assert_eq!((&h.app.preferences.theme_day[..], &h.app.preferences.theme_night[..]), ("light", "dark"));
+        assert_eq!((&h.app.preferences.theme_day[..], &h.app.preferences.theme_night[..]), ("forgia-light", "forgia-dark"));
         let out = super::set(&mut h.app, &json!({"theme_day":"akari", "theme_night":"onyx"})).unwrap();
         assert_eq!((out["theme_day"].as_str(), out["theme_night"].as_str()), (Some("akari"), Some("onyx")));
         let out = h.call("ui.prefs", json!({}));
@@ -5371,7 +5371,7 @@ mod tests {
         defaults(&mut h.app, PAGE_GENERAL);
         assert_eq!(h.app.preferences.theme_day, "clay", "another page's reset does not clear slots");
         defaults(&mut h.app, PAGE_APPEARANCE);
-        assert_eq!((h.app.preferences.theme_day.as_str(), h.app.preferences.theme_night.as_str()), ("light", "dark"));
+        assert_eq!((h.app.preferences.theme_day.as_str(), h.app.preferences.theme_night.as_str()), ("forgia-light", "forgia-dark"));
     }
 
     #[test]

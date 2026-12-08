@@ -21,14 +21,14 @@ macro_rules! appearance_preferences {
             logo_accent: bool = false, PAGE_APPEARANCE;
             /// `dark`, `light` or `system` (follow the operating system), or a theme file's id: a
             /// built-in one (`gruvbox-dark`, …) or one of `custom_themes` (#2255).
-            theme: String = "dark".into(), PAGE_APPEARANCE;
+            theme: String = "forgia-dark".into(), PAGE_APPEARANCE;
             /// Theme used when the operating system is light; unknown ids resolve to Light.
-            theme_day: String = "light".into(), PAGE_APPEARANCE;
+            theme_day: String = "forgia-light".into(), PAGE_APPEARANCE;
             /// Desktop: a `solidcraft-theme/1` file another tool writes, followed as the theme and
             /// reloaded when it changes (#7573). Empty (the default): no file is followed.
             theme_follow: String = String::new(), PAGE_APPEARANCE;
             /// Theme used when the operating system is dark; unknown ids resolve to Dark.
-            theme_night: String = "dark".into(), PAGE_APPEARANCE;
+            theme_night: String = "forgia-dark".into(), PAGE_APPEARANCE;
             /// Per-theme overrides. Raw JSON retains entries from newer or hand-edited settings.
             theme_options: BTreeMap<String, BTreeMap<String, serde_json::Value>> = BTreeMap::new(), PAGE_APPEARANCE;
             /// Interface font: an installed font family (or a font file), or empty for the built-in one

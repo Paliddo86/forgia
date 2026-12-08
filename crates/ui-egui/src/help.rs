@@ -59,7 +59,7 @@ pub(crate) fn diagnostics_for_session(
     let renderer = if has_gpu { "GPU" } else { "CPU" };
     let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     format!(
-        "SolidCraft {VERSION} ({}, built {})\nOS: {} {}\nRenderer: {renderer}{}\n{}\nWindow: {}\nDesign: {} ({}, {}){}",
+        "Forgia {VERSION} ({}, built {})\nOS: {} {}\nRenderer: {renderer}{}\n{}\nWindow: {}\nDesign: {} ({}, {}){}",
         commit(),
         build_date(),
         std::env::consts::OS,
@@ -155,7 +155,7 @@ pub struct ConnectView {
 fn lasting_cli() -> Result<String, String> {
     use solidcraft_engine::agent_setup as setup;
     let cli = crate::agent_chat::find_cli()
-        .ok_or_else(|| "solidcraft-cli was not found next to SolidCraft; run `solidcraft-cli mcp setup` from a terminal.".to_owned())?;
+        .ok_or_else(|| "solidcraft-cli was not found next to Forgia; run `solidcraft-cli mcp setup` from a terminal.".to_owned())?;
     let cli = setup::plain_path(&cli.canonicalize().unwrap_or(cli));
     setup::lasting_cli(&cli).ok_or_else(|| setup::NO_LASTING_CLI.to_owned())
 }
