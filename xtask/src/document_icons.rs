@@ -4,17 +4,17 @@
 //!
 //! Each master is drawn at every size the platforms ask for:
 //! - Linux, FreeBSD, Nix and the Flatpak: hicolor `mimetypes` PNGs named after the type's icon
-//!   (`io.tangencylabs.solidcraft.part`), which the shared-mime-info file names.
+//!   (`io.github.paliddo86.forgia.part`), which the shared-mime-info file names.
 //! - Windows: one `.ico` per type with PNG images, the sizes the installer icon has.
 //! - macOS: one `.icns` per type with PNG images, the bundle's document type icon.
 use std::path::Path;
 
 /// The document types: the master's and the exports' name, and the hicolor icon name.
 pub const KINDS: [(&str, &str); 4] = [
-    ("part", "io.tangencylabs.solidcraft.part"),
-    ("assembly", "io.tangencylabs.solidcraft.assembly"),
-    ("drawing", "io.tangencylabs.solidcraft.drawing"),
-    ("drawing-template", "io.tangencylabs.solidcraft.drawing-template"),
+    ("part", "io.github.paliddo86.forgia.part"),
+    ("assembly", "io.github.paliddo86.forgia.assembly"),
+    ("drawing", "io.github.paliddo86.forgia.drawing"),
+    ("drawing-template", "io.github.paliddo86.forgia.drawing-template"),
 ];
 /// The hicolor sizes, as the app icon's (`app_icons`).
 const LINUX: [u32; 8] = [16, 24, 32, 48, 64, 128, 256, 512];

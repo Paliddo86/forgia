@@ -13,7 +13,7 @@
   <key>CFBundleExecutable</key>
   <string>SolidCraft</string>
   <key>CFBundleIdentifier</key>
-  <string>io.tangencylabs.solidcraft</string>
+  <string>io.github.paliddo86.forgia</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundlePackageType</key>
@@ -45,7 +45,7 @@
   <array>
     <dict>
       <key>CFBundleURLName</key>
-      <string>io.tangencylabs.solidcraft.workshop</string>
+      <string>io.github.paliddo86.forgia.workshop</string>
       <key>CFBundleURLSchemes</key>
       <array>
         <string>solidcraft</string>
@@ -63,7 +63,7 @@
       <!-- solidcraft: designs saved before .sc (compatibility shim, docs/compatibility.md). -->
       <array><string>sc</string><string>solidcraft</string></array>
       <key>LSItemContentTypes</key>
-      <array><string>io.tangencylabs.solidcraft.design</string></array>
+      <array><string>io.github.paliddo86.forgia.design</string></array>
       <key>CFBundleTypeRole</key>
       <string>Editor</string>
       <key>LSHandlerRank</key>
@@ -79,7 +79,7 @@
       <key>CFBundleTypeIconFile</key>
       <string>Part</string>
       <key>LSItemContentTypes</key>
-      <array><string>io.tangencylabs.solidcraft.part</string></array>
+      <array><string>io.github.paliddo86.forgia.part</string></array>
       <key>CFBundleTypeRole</key>
       <string>Editor</string>
       <key>LSHandlerRank</key>
@@ -93,7 +93,7 @@
       <key>CFBundleTypeIconFile</key>
       <string>Assembly</string>
       <key>LSItemContentTypes</key>
-      <array><string>io.tangencylabs.solidcraft.assembly</string></array>
+      <array><string>io.github.paliddo86.forgia.assembly</string></array>
       <key>CFBundleTypeRole</key>
       <string>Editor</string>
       <key>LSHandlerRank</key>
@@ -107,7 +107,7 @@
       <key>CFBundleTypeIconFile</key>
       <string>Drawing</string>
       <key>LSItemContentTypes</key>
-      <array><string>io.tangencylabs.solidcraft.drawing</string></array>
+      <array><string>io.github.paliddo86.forgia.drawing</string></array>
       <key>CFBundleTypeRole</key>
       <string>Editor</string>
       <key>LSHandlerRank</key>
@@ -121,7 +121,7 @@
       <key>CFBundleTypeIconFile</key>
       <string>DrawingTemplate</string>
       <key>LSItemContentTypes</key>
-      <array><string>io.tangencylabs.solidcraft.drawing-template</string></array>
+      <array><string>io.github.paliddo86.forgia.drawing-template</string></array>
       <key>CFBundleTypeRole</key>
       <string>Editor</string>
       <key>LSHandlerRank</key>
@@ -145,7 +145,7 @@
   <array>
     <dict>
       <key>UTTypeIdentifier</key>
-      <string>io.tangencylabs.solidcraft.design</string>
+      <string>io.github.paliddo86.forgia.design</string>
       <key>UTTypeDescription</key>
       <string>SolidCraft design</string>
       <key>UTTypeConformsTo</key>
@@ -160,13 +160,13 @@
     </dict>
     <dict>
       <key>UTTypeIdentifier</key>
-      <string>io.tangencylabs.solidcraft.part</string>
+      <string>io.github.paliddo86.forgia.part</string>
       <key>UTTypeDescription</key>
       <string>SolidCraft Part</string>
       <key>UTTypeIconFile</key>
       <string>Part</string>
       <key>UTTypeConformsTo</key>
-      <array><string>io.tangencylabs.solidcraft.design</string></array>
+      <array><string>io.github.paliddo86.forgia.design</string></array>
       <key>UTTypeTagSpecification</key>
       <dict>
         <key>public.filename-extension</key>
@@ -177,13 +177,13 @@
     </dict>
     <dict>
       <key>UTTypeIdentifier</key>
-      <string>io.tangencylabs.solidcraft.assembly</string>
+      <string>io.github.paliddo86.forgia.assembly</string>
       <key>UTTypeDescription</key>
       <string>SolidCraft Assembly</string>
       <key>UTTypeIconFile</key>
       <string>Assembly</string>
       <key>UTTypeConformsTo</key>
-      <array><string>io.tangencylabs.solidcraft.design</string></array>
+      <array><string>io.github.paliddo86.forgia.design</string></array>
       <key>UTTypeTagSpecification</key>
       <dict>
         <key>public.filename-extension</key>
@@ -194,7 +194,7 @@
     </dict>
     <dict>
       <key>UTTypeIdentifier</key>
-      <string>io.tangencylabs.solidcraft.drawing</string>
+      <string>io.github.paliddo86.forgia.drawing</string>
       <key>UTTypeDescription</key>
       <string>SolidCraft Drawing</string>
       <key>UTTypeIconFile</key>
@@ -211,7 +211,7 @@
     </dict>
     <dict>
       <key>UTTypeIdentifier</key>
-      <string>io.tangencylabs.solidcraft.drawing-template</string>
+      <string>io.github.paliddo86.forgia.drawing-template</string>
       <key>UTTypeDescription</key>
       <string>SolidCraft Drawing Template</string>
       <key>UTTypeIconFile</key>

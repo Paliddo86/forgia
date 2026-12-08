@@ -2054,7 +2054,7 @@ fn switcher(chat: &mut AgentChat, view: &PanelView, ui: &mut egui::Ui) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-const FLATPAK_OVERRIDE: &str = "flatpak override --user io.tangencylabs.solidcraft --filesystem=~/.nvm:ro --filesystem=~/.local/bin:ro --filesystem=~/.local/share/claude:ro --filesystem=~/.claude --filesystem=~/.claude.json --share=network";
+const FLATPAK_OVERRIDE: &str = "flatpak override --user io.github.paliddo86.forgia --filesystem=~/.nvm:ro --filesystem=~/.local/bin:ro --filesystem=~/.local/share/claude:ro --filesystem=~/.claude --filesystem=~/.claude.json --share=network";
 
 /// The strictly confined Snap can neither see nor start the agents installed on the computer, and
 /// no permission the user can grant changes that (#1458).
@@ -4092,7 +4092,7 @@ mod tests {
         }
         // Another snap's variables (SolidCraft started from a confined editor's terminal) are not the Snap.
         let cases: [(&str, &[(&str, &str)]); 4] = [
-            ("flatpak", &[("FLATPAK_ID", "io.tangencylabs.solidcraft")]),
+            ("flatpak", &[("FLATPAK_ID", "io.github.paliddo86.forgia")]),
             ("snap", &[("SNAP", "/snap/solidcraft/12"), ("SNAP_NAME", "solidcraft")]),
             ("another snap", &[("SNAP", "/snap/code/200"), ("SNAP_NAME", "code")]),
             ("native", &[]),

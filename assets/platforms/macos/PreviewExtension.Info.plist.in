@@ -13,7 +13,7 @@
   <key>CFBundleExecutable</key>
   <string>solidcraft-preview-extension</string>
   <key>CFBundleIdentifier</key>
-  <string>io.tangencylabs.solidcraft.preview</string>
+  <string>io.github.paliddo86.forgia.preview</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundlePackageType</key>
@@ -35,7 +35,7 @@
     <key>NSExtensionAttributes</key>
     <dict>
       <key>QLSupportedContentTypes</key>
-      <array><string>io.tangencylabs.solidcraft.design</string><string>io.tangencylabs.solidcraft.part</string><string>io.tangencylabs.solidcraft.assembly</string></array>
+      <array><string>io.github.paliddo86.forgia.design</string><string>io.github.paliddo86.forgia.part</string><string>io.github.paliddo86.forgia.assembly</string></array>
       <!-- A view-controller preview (the model turns with the pointer), not a data-based one. -->
       <key>QLIsDataBasedPreview</key>
       <false/>

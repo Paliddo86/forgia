@@ -75,7 +75,7 @@ class Control:
 
 class BundlePermissions(unittest.TestCase):
     def test_hosted_ai_can_connect_and_store_api_keys(self):
-        manifest = ROOT / "packaging/linux/flatpak/io.tangencylabs.solidcraft.bundle.yml"
+        manifest = ROOT / "packaging/linux/flatpak/io.github.paliddo86.forgia.bundle.yml"
         finish_args = manifest.read_text().split("finish-args:\n", 1)[1].split("\nmodules:", 1)[0]
         permissions = {line.strip()[2:] for line in finish_args.splitlines()
                        if line.strip().startswith("- ")}

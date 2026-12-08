@@ -187,7 +187,7 @@ pub const LOG_FOLDER: &str = "LogFolder";
 pub const MAX_LOG_FOLDER: usize = 4096;
 
 /// The macOS preference domain of the managed values: the app's bundle identifier.
-pub const MACOS_DOMAIN: &str = "io.tangencylabs.solidcraft";
+pub const MACOS_DOMAIN: &str = "io.github.paliddo86.forgia";
 
 /// Where macOS keeps the managed preferences a profile installs: the computer's in this folder,
 /// a user's in its subfolder named after the user.

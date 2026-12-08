@@ -228,7 +228,7 @@ jobs:
           path: dist/linux
       # The Craft apps' shared Arch packaging (storytold/craft-common-actions, MIT OR Apache-2.0):
       # makepkg in an archlinux:base-devel container. The package is named after the tarball's
-      # .desktop file (io.tangencylabs.solidcraft) and written as
+      # .desktop file (io.github.paliddo86.forgia) and written as
       # dist/release/solidcraft-<version>-linux-<arch>.pkg.tar.zst.
       # An Arch version can't hold a hyphen, and the action reads the version from the tarball's name
       # (a hyphenated one comes out as 0.0.0): 0.40.0-rc.1 goes in as 0.40.0rc.1, which pacman sorts
@@ -257,9 +257,9 @@ jobs:
         env:
           PKG: dist/release/solidcraft-${{ env.VERSION }}-linux-${{ matrix.arch }}.pkg.tar.zst
         run: |
-          tar --zstd -tf "$PKG" | grep -E '^usr/bin/solidcraft$|^usr/bin/solidcraft-cli$|^usr/share/applications/io\.tangencylabs\.solidcraft\.desktop$'
+          tar --zstd -tf "$PKG" | grep -E '^usr/bin/solidcraft$|^usr/bin/solidcraft-cli$|^usr/share/applications/io\.github\.paliddo86\.forgia\.desktop$'
           tar --zstd -xOf "$PKG" .PKGINFO | grep -E '^(pkgname|pkgver|arch) = '
-          tar --zstd -xOf "$PKG" .PKGINFO | grep -qx 'pkgname = io.tangencylabs.solidcraft'
+          tar --zstd -xOf "$PKG" .PKGINFO | grep -qx 'pkgname = io.github.paliddo86.forgia'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-arch-${{ matrix.arch }}

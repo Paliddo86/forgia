@@ -2,7 +2,7 @@
 <!-- AppStream metadata (software centres, Flathub). Template: package.sh substitutes @VERSION@
      and @DATE@ from Cargo.toml and the build date. -->
 <component type="desktop-application">
-  <id>io.tangencylabs.solidcraft</id>
+  <id>io.github.paliddo86.forgia</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT OR Apache-2.0</project_license>
   <name>SolidCraft</name>
@@ -35,8 +35,8 @@
       <li xml:lang="ru">Каждое действие — это команда, которую можно вызывать из CLI, через управляющий канал JSON и сервер MCP</li>
     </ul>
   </description>
-  <launchable type="desktop-id">io.tangencylabs.solidcraft.desktop</launchable>
-  <icon type="stock">io.tangencylabs.solidcraft</icon>
+  <launchable type="desktop-id">io.github.paliddo86.forgia.desktop</launchable>
+  <icon type="stock">io.github.paliddo86.forgia</icon>
   <url type="homepage">https://docs.solidcraft.io/</url>
   <url type="bugtracker">https://github.com/bherbruck/solidcraft/issues</url>
   <url type="help">https://docs.solidcraft.io/</url>
@@ -76,12 +76,15 @@
     <mediatype>application/x-solidcraft-drawing</mediatype>
     <mediatype>application/x-solidcraft-drawing-template</mediatype>
     <!-- The app and desktop ids of earlier releases (docs/compatibility.md). -->
+    <id>io.tangencylabs.solidcraft</id>
+    <id>io.tangencylabs.solidcraft.desktop</id>
     <id>ai.storyteller.solidcraft</id>
     <id>ai.storyteller.solidcraft.desktop</id>
   </provides>
-  <!-- Earlier app ids (docs/compatibility.md): ai.storyteller.solidcraft from 0.8 until the move
-       to Tangency Labs. -->
+  <!-- Earlier app ids (docs/compatibility.md): io.tangencylabs.solidcraft up to the fork's own id,
+       ai.storyteller.solidcraft before that. -->
   <replaces>
+    <id>io.tangencylabs.solidcraft</id>
     <id>ai.storyteller.solidcraft</id>
   </replaces>
   <content_rating type="oars-1.1"/>

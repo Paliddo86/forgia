@@ -11,8 +11,8 @@ ramps (`crates/color/inputs/palette.toml`): base blue, surface orange, sketch gr
 They are fixed colours, not theme roles: the system draws these icons, not SolidCraft.
 
 - `source/*.svg`: the masters (64 unit grid, the UI icons' outline weight).
-- `linux/exports/hicolor/<size>/mimetypes/io.tangencylabs.solidcraft.<kind>.png`: Linux, FreeBSD,
-  Nix, the Flatpak and the Snap, named in `assets/platforms/linux/io.tangencylabs.solidcraft.mime.xml`.
+- `linux/exports/hicolor/<size>/mimetypes/io.github.paliddo86.forgia.<kind>.png`: Linux, FreeBSD,
+  Nix, the Flatpak and the Snap, named in `assets/platforms/linux/io.github.paliddo86.forgia.mime.xml`.
 - `windows/exports/<kind>.ico`: the MSI installs them in `icons\` and the file types' ProgIds show them.
 - `macos/exports/<kind>.icns`: the app bundle's `Resources`, named in `Info.plist`.
 

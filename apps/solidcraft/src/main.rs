@@ -1650,10 +1650,19 @@ impl solidcraft_ui_egui::agent_chat::backend::Secrets for Keychain {
     }
 }
 
+/// The name of the per-user settings folder: eframe's storage (`app.ron`) and the anti-aliasing
+/// preference. It is not the app id, so the folder outlives a change of one.
+const SETTINGS_FOLDER: &str = "Forgia";
+/// The settings folder's name before the fork's own (compatibility shim, docs/compatibility.md).
+/// eframe spells the folder name per platform (lowercase on Linux, `data` under the name on
+/// Windows), so the old folder is `storage_dir(LEGACY_SETTINGS_FOLDER)`, not a rename of the
+/// current one.
+const LEGACY_SETTINGS_FOLDER: &str = "SolidCraft";
+
 /// The per-user settings folder: eframe's storage (`app.ron`) and the anti-aliasing preference.
 fn settings_dir() -> Result<Option<std::path::PathBuf>, String> {
     let selected = std::env::var_os("SOLIDCRAFT_SETTINGS_DIR");
-    startup::settings_directory(selected.as_deref(), eframe::storage_dir("SolidCraft"))
+    startup::settings_directory(selected.as_deref(), eframe::storage_dir(SETTINGS_FOLDER))
 }
 
 /// The anti-aliasing preference, kept next to eframe's storage (it is needed before the
@@ -1662,15 +1671,23 @@ fn graphics_path() -> Option<std::path::PathBuf> {
     settings_dir().ok().flatten().map(|d| d.join("graphics.json"))
 }
 
-/// Compatibility shim (docs/compatibility.md): on the first launch after the app id changed, copy
-/// the settings of earlier releases into the new folder. In the Flatpak sandbox, earlier releases
-/// kept everything under an old app id's `~/.var/app` folder; those copies come first, newest
-/// first. The old folders are never changed.
+/// Compatibility shim (docs/compatibility.md): on the first launch after the settings folder or
+/// the app id changed, copy the settings of earlier releases into the new folder. The old folders
+/// are never changed.
 fn adopt_legacy_settings() {
     let Some(current) = settings_dir().ok().flatten() else { return };
-    if let Err(e) = adopt_settings(&current, &solidcraft_engine::io::legacy_flatpak_paths(&current)) {
+    if let Err(e) = adopt_settings(&current, &legacy_settings_dirs()) {
         log::warn!("settings: could not copy the previous release's settings into {}: {e}", current.display());
     }
+}
+
+/// The folders a first launch copies the settings from, newest first: the settings folder under
+/// its previous name (the fork renamed it), then, in the Flatpak sandbox, the same path under each
+/// earlier app id's `~/.var/app` folder. The rename reached inside the sandbox as well, so the
+/// twins are those of the old name's path, not of the current one.
+fn legacy_settings_dirs() -> Vec<std::path::PathBuf> {
+    let renamed = eframe::storage_dir(LEGACY_SETTINGS_FOLDER);
+    renamed.iter().cloned().chain(renamed.iter().flat_map(|old| solidcraft_engine::io::legacy_flatpak_paths(old))).collect()
 }
 
 fn adopt_settings(current: &std::path::Path, old_flatpak: &[std::path::PathBuf]) -> std::io::Result<()> {
@@ -3929,7 +3946,7 @@ mod msaa_tests {
     fn first_launch_adopts_the_previous_release_settings() {
         let d = std::env::temp_dir().join(format!("solidcraft-adopt-settings-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let (current, old) = (d.join("solidcraft"), d.join("ai.storyteller.solidcraft"));
+        let (current, old) = (d.join("forgia"), d.join("solidcraft"));
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("graphics.json"), r#"{"msaa":8}"#).unwrap();
         super::adopt_settings(&current, std::slice::from_ref(&old)).unwrap();
@@ -3940,6 +3957,18 @@ mod msaa_tests {
         super::adopt_settings(&current, &[old]).unwrap();
         assert_eq!(std::fs::read_to_string(current.join("graphics.json")).unwrap(), r#"{"msaa":2}"#);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_previous_settings_folder_name_is_a_legacy_source() {
+        let (Some(current), Some(renamed)) = (eframe::storage_dir(super::SETTINGS_FOLDER), eframe::storage_dir(super::LEGACY_SETTINGS_FOLDER)) else {
+            return;
+        };
+        assert_ne!(current, renamed, "the old name must be a different folder");
+        let legacy = super::legacy_settings_dirs();
+        // Newest first, and adoption never names the folder it copies into.
+        assert_eq!(legacy.first(), Some(&renamed));
+        assert!(!legacy.contains(&current));
     }
 
     #[test]

@@ -143,16 +143,16 @@
 
           postInstall = ''
             ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
-              install -Dm644 assets/platforms/linux/io.tangencylabs.solidcraft.desktop \
-                $out/share/applications/io.tangencylabs.solidcraft.desktop
-              install -Dm644 assets/platforms/linux/io.tangencylabs.solidcraft.workshop-links.desktop \
-                $out/share/applications/io.tangencylabs.solidcraft.workshop-links.desktop
-              install -Dm644 assets/platforms/linux/io.tangencylabs.solidcraft.mime.xml \
-                $out/share/mime/packages/io.tangencylabs.solidcraft.xml
+              install -Dm644 assets/platforms/linux/io.github.paliddo86.forgia.desktop \
+                $out/share/applications/io.github.paliddo86.forgia.desktop
+              install -Dm644 assets/platforms/linux/io.github.paliddo86.forgia.workshop-links.desktop \
+                $out/share/applications/io.github.paliddo86.forgia.workshop-links.desktop
+              install -Dm644 assets/platforms/linux/io.github.paliddo86.forgia.mime.xml \
+                $out/share/mime/packages/io.github.paliddo86.forgia.xml
               for size in 16 24 32 48 64 128 256 512; do
-                icon=$out/share/icons/hicolor/''${size}x''${size}/apps/io.tangencylabs.solidcraft.png
+                icon=$out/share/icons/hicolor/''${size}x''${size}/apps/io.github.paliddo86.forgia.png
                 mkdir -p "$(dirname "$icon")"
-                cp assets/icons/app/linux/exports/hicolor/''${size}x''${size}/apps/io.tangencylabs.solidcraft.png "$icon" >/dev/null
+                cp assets/icons/app/linux/exports/hicolor/''${size}x''${size}/apps/io.github.paliddo86.forgia.png "$icon" >/dev/null
                 # The file types' document icons, named in the shared-mime-info file.
                 mkdir -p $out/share/icons/hicolor/''${size}x''${size}/mimetypes
                 cp assets/icons/documents/linux/exports/hicolor/''${size}x''${size}/mimetypes/*.png \

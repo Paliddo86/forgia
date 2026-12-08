@@ -19,7 +19,7 @@ import tempfile
 import time
 import zlib
 
-APP_ID = "io.tangencylabs.solidcraft"
+APP_ID = "io.github.paliddo86.forgia"
 MAX_PIXELS = 16_000_000
 MAX_PNG_BYTES = 70_000_000
 SANDBOX_PROBE = r'''

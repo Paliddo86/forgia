@@ -7,10 +7,11 @@
 # during the build, and the same binaries as the AppImage/deb/rpm. The binaries need glibc >= 2.35
 # and load X11, Wayland, xkbcommon and Vulkan at runtime; the freedesktop runtime has all of
 # them, and the GPU driver comes from its org.freedesktop.Platform.GL extension.
-# Earlier releases used the id ai.storyteller.solidcraft (0.8 until the move to Tangency Labs).
-# The Flatpak repository marks it end-of-life with a rebase to this one, so `flatpak update` moves existing installs over (packaging/flatpak-site.sh,
+# Earlier releases used the ids io.tangencylabs.solidcraft (up to the fork's own id) and
+# ai.storyteller.solidcraft (0.8 until then).
+# The Flatpak repository marks them end-of-life with a rebase to this one, so `flatpak update` moves existing installs over (packaging/flatpak-site.sh,
 # docs/compatibility.md).
-id: io.tangencylabs.solidcraft
+id: io.github.paliddo86.forgia
 runtime: org.freedesktop.Platform
 runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
@@ -34,6 +35,7 @@ finish-args:
   # Compatibility shim (docs/compatibility.md): settings and autosaves of earlier releases, kept
   # under the old app ids, read once on first launch when this app was installed next to the old
   # one instead of replacing it through `flatpak update`.
+  - --filesystem=~/.var/app/io.tangencylabs.solidcraft:ro
   - --filesystem=~/.var/app/ai.storyteller.solidcraft:ro
   # Deliberately not granted: broad home/host filesystem access.
 modules:
@@ -42,12 +44,12 @@ modules:
     build-commands:
       - install -Dm755 bin/solidcraft /app/bin/solidcraft
       - install -Dm755 bin/solidcraft-cli /app/bin/solidcraft-cli
-      - install -Dm644 share/applications/io.tangencylabs.solidcraft.desktop /app/share/applications/io.tangencylabs.solidcraft.desktop
+      - install -Dm644 share/applications/io.github.paliddo86.forgia.desktop /app/share/applications/io.github.paliddo86.forgia.desktop
       # solidcraft:// links (hidden entry; Flatpak exports it with the app id prefix it already has).
-      - install -Dm644 share/applications/io.tangencylabs.solidcraft.workshop-links.desktop /app/share/applications/io.tangencylabs.solidcraft.workshop-links.desktop
-      - install -Dm644 share/mime/packages/io.tangencylabs.solidcraft.xml /app/share/mime/packages/io.tangencylabs.solidcraft.xml
+      - install -Dm644 share/applications/io.github.paliddo86.forgia.workshop-links.desktop /app/share/applications/io.github.paliddo86.forgia.workshop-links.desktop
+      - install -Dm644 share/mime/packages/io.github.paliddo86.forgia.xml /app/share/mime/packages/io.github.paliddo86.forgia.xml
       # Already has the release's version and date substituted by package.sh.
-      - install -Dm644 share/metainfo/io.tangencylabs.solidcraft.metainfo.xml /app/share/metainfo/io.tangencylabs.solidcraft.metainfo.xml
+      - install -Dm644 share/metainfo/io.github.paliddo86.forgia.metainfo.xml /app/share/metainfo/io.github.paliddo86.forgia.metainfo.xml
       - mkdir -p /app/share/icons /app/share/doc && cp -R share/icons/hicolor /app/share/icons/ && cp -R share/doc/solidcraft /app/share/doc/
     sources:
       - type: dir

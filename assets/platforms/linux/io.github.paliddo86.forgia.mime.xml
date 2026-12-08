@@ -6,7 +6,7 @@
   <mime-type type="application/x-solidcraft">
     <comment>SolidCraft design</comment>
     <comment xml:lang="ru">Дизайн SolidCraft</comment>
-    <icon name="io.tangencylabs.solidcraft"/>
+    <icon name="io.github.paliddo86.forgia"/>
     <sub-class-of type="application/json"/>
     <!-- shared-mime-info also gives *.sc to Scala scripts (text/x-scala, weight 50); with
          SolidCraft installed its designs win. -->
@@ -18,25 +18,25 @@
        for what they hold. Each has its own document icon (assets/icons/documents). -->
   <mime-type type="application/x-solidcraft-part">
     <comment>SolidCraft Part</comment>
-    <icon name="io.tangencylabs.solidcraft.part"/>
+    <icon name="io.github.paliddo86.forgia.part"/>
     <sub-class-of type="application/x-solidcraft"/>
     <glob pattern="*.scprt"/>
   </mime-type>
   <mime-type type="application/x-solidcraft-assembly">
     <comment>SolidCraft Assembly</comment>
-    <icon name="io.tangencylabs.solidcraft.assembly"/>
+    <icon name="io.github.paliddo86.forgia.assembly"/>
     <sub-class-of type="application/x-solidcraft"/>
     <glob pattern="*.scasm"/>
   </mime-type>
   <mime-type type="application/x-solidcraft-drawing">
     <comment>SolidCraft Drawing</comment>
-    <icon name="io.tangencylabs.solidcraft.drawing"/>
+    <icon name="io.github.paliddo86.forgia.drawing"/>
     <sub-class-of type="application/json"/>
     <glob pattern="*.scdwg"/>
   </mime-type>
   <mime-type type="application/x-solidcraft-drawing-template">
     <comment>SolidCraft Drawing Template</comment>
-    <icon name="io.tangencylabs.solidcraft.drawing-template"/>
+    <icon name="io.github.paliddo86.forgia.drawing-template"/>
     <sub-class-of type="application/json"/>
     <glob pattern="*.scdwgt"/>
   </mime-type>

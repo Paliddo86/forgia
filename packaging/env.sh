@@ -36,9 +36,10 @@ export DIST
 export SOLIDCRAFT_BUILD_DATE="${SOLIDCRAFT_BUILD_DATE:-$(date -u +%Y-%m-%d)}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 # The reverse-DNS id: Flatpak app id, desktop, metainfo and MIME file names, icon name and the
-# window's Wayland app_id / X11 class. Earlier releases used ai.storyteller.solidcraft (0.8 until
-# the move to Tangency Labs); the Flatpak repository rebases it to this one (packaging/flatpak-site.sh, docs/compatibility.md).
-APP_ID=io.tangencylabs.solidcraft
+# window's Wayland app_id / X11 class. Earlier releases used io.tangencylabs.solidcraft (up to the
+# fork's own id) and ai.storyteller.solidcraft (0.8 until then); the Flatpak repository rebases them
+# to this one (packaging/flatpak-site.sh, docs/compatibility.md).
+APP_ID=io.github.paliddo86.forgia
 export APP_ID
 
 # Emit a GitHub Actions warning (plain stderr outside Actions).

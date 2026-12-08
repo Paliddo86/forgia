@@ -26,7 +26,7 @@ set -euo pipefail
 # shellcheck source=../env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
 # The same reverse-DNS id as the Linux APP_ID.
-MACOS_BUNDLE_ID=io.tangencylabs.solidcraft
+MACOS_BUNDLE_ID=io.github.paliddo86.forgia
 
 # sign_code <path> [identifier] [entitlements] [always]: Developer ID with the hardened runtime and
 # a secure timestamp, or the ad-hoc signature (Apple silicon refuses unsigned code) without an
