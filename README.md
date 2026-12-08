@@ -31,41 +31,42 @@ sponsored by or endorsed by the SolidCraft maintainers, and it is not affiliated
 
 <div align="center">
 
-[![Download for Windows][badge-windows]][windows-msi]
-[![Download for Apple silicon Macs][badge-macos]][macos-dmg]
-[![Download for Intel Macs][badge-macos-intel]][macos-intel-dmg]
-[![Download for Linux][badge-linux]][linux-appimage]
-[![Download Snap package][badge-snap]][snap-install]
-[![Try it in your browser][badge-web]][web-app]
+[![Download for Windows][badge-windows]][releases]
+[![Download for Apple silicon Macs][badge-macos]][releases]
+[![Download for Intel Macs][badge-macos-intel]][releases]
+
+*Releases are not published yet; these open this fork's releases page.*
 
 </div>
 
 <p align="center">
-  <a href="https://solidcraft.io">Website</a> ·
-  <a href="https://solidcraft.io/download">Download</a> ·
-  <a href="https://solidcraft.io/app">Try it in the browser</a> ·
-  <a href="https://docs.solidcraft.io/">Documentation</a> ·
-  <a href="https://www.blacksmith.sh"><img src="https://img.shields.io/badge/CI-Blacksmith-000000?logo=githubactions&logoColor=white" alt="CI powered by Blacksmith" /></a>
-  <a href="https://discord.gg/FtU4NQNVDH">Discord</a> ·
-  <a href="https://github.com/tangency-labs/solidcore">SolidCore</a>
+  Linux, Snap and the browser build are upstream's only:
+  <a href="https://github.com/tangency-labs/solidcraft/releases">Download for Linux (upstream)</a> ·
+  <a href="https://solidcraft.io/app">Try it in your browser (upstream)</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/tangency-labs/solidcraft/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/tangency-labs/solidcraft/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
-  <a href="https://github.com/tangency-labs/solidcraft/releases/latest"><img src="https://img.shields.io/github/v/release/tangency-labs/solidcraft?label=release" alt="Latest release" /></a>
-  <a href="https://github.com/tangency-labs/solidcraft/releases"><img src="https://img.shields.io/endpoint?url=https://solidcraft.io/badges/downloads.json" alt="Downloads" /></a>
+  <a href="https://solidcraft.io">Website (upstream)</a> ·
+  <a href="https://solidcraft.io/download">Download (upstream)</a> ·
+  <a href="https://docs.solidcraft.io/">Documentation (upstream)</a> ·
+  <a href="https://discord.gg/FtU4NQNVDH">Discord (upstream)</a> ·
+  <a href="https://github.com/tangency-labs/solidcore">SolidCore (upstream)</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Paliddo86/forgia/actions/workflows/ci.yml?query=branch%3Aforgia"><img src="https://github.com/Paliddo86/forgia/actions/workflows/ci.yml/badge.svg?branch=forgia" alt="CI" /></a>
+  <a href="https://github.com/Paliddo86/forgia/releases"><img src="https://img.shields.io/github/v/release/Paliddo86/forgia?label=release" alt="Latest release" /></a>
   <a href="#licence"><img src="https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-67ac09" alt="Licence: MIT OR Apache-2.0" /></a>
-  <a href="https://discord.gg/FtU4NQNVDH"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
-  <a href="https://remade.wiki/projects/solidcraft/"><img src="https://remade.wiki/badges/listed-on-remade-classic.svg" alt="Listed on Remade" /></a>
-  <a href="https://github.com/tangency-labs/solidcraft/stargazers"><img src="https://img.shields.io/github/stars/tangency-labs/solidcraft?style=flat" alt="Stars" /></a>
 </p>
 
 <p align="center">
-  <a href="https://trendshift.io/repositories/296178?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-296178" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/296178/daily" alt="tangency-labs%2Fsolidcraft | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/296178?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-296178" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/296178/daily?language=Rust" alt="tangency-labs%2Fsolidcraft | Trendshift (Rust)" width="250" height="55"/></a>
+  Upstream SolidCraft's badges, kept for reference:
+  <a href="https://github.com/tangency-labs/solidcraft/stargazers"><img src="https://img.shields.io/github/stars/tangency-labs/solidcraft?style=flat" alt="Stars (upstream)" /></a>
+  <a href="https://solidcraft.io/badges/downloads.json"><img src="https://img.shields.io/endpoint?url=https://solidcraft.io/badges/downloads.json" alt="Downloads (upstream)" /></a>
+  <a href="https://remade.wiki/projects/solidcraft/"><img src="https://remade.wiki/badges/listed-on-remade-classic.svg" alt="Listed on Remade (upstream)" /></a>
 </p>
 
-![SolidCraft: model a Raspberry Pi 4 case from an empty design: a sketch dimensioned with parameters, extrude, fillets and shell, a rim rounded in one pick, standoffs patterned on the board's mounting holes, port cut-outs, vent slots, "Pi 4" engraved in a font, a PETG material with its mass in Properties, and a height change in Parameters](docs/screenshots/demo.gif)
+![Model a Raspberry Pi 4 case from an empty design: a sketch dimensioned with parameters, extrude, fillets and shell, a rim rounded in one pick, standoffs patterned on the board's mounting holes, port cut-outs, vent slots, "Pi 4" engraved in a font, a PETG material with its mass in Properties, and a height change in Parameters](docs/screenshots/demo.gif)
 
 *A Raspberry Pi 4 case from an empty design: a sketch dimensioned with the board's parameters, extrude, fillet, shell, the rim rounded in one pick, an M2.5 standoff patterned on the 58 × 49 mm hole rectangle, port cut-outs, vent slots, "Pi 4" engraved in DejaVu Sans Bold and a PETG material defined in the design, with its mass in Properties, then height 24 → 32 mm in Parameters and it all rebuilds. 6× playback with the idle pauses cut. [Full video](https://github.com/tangency-labs/solidcraft/raw/refs/heads/main/docs/screenshots/demo.mp4), recorded with the [demo script](examples/demo/record_ui.sh).*
 
@@ -73,18 +74,19 @@ sponsored by or endorsed by the SolidCraft maintainers, and it is not affiliated
 
 - **Windows:** the [installer][windows-msi].
 - **macOS:** the disk image for [Apple silicon][macos-dmg] or [Intel][macos-intel-dmg] Macs.
-- **Linux:** the [AppImage][linux-appimage], or a [Snap package][linux-snap]
-  ([installation instructions][snap-install], including ARM64).
-- **Web:** [try it in your browser][web-app], no install.
+- **Linux and the browser build:** these are upstream's; the fork does not package them.
+  [AppImage][linux-appimage] · [Snap][linux-snap] · [browser][web-app].
 
-ARM64 and 32-bit builds, portable zip, .deb, .rpm, Flatpak and the other packages are on the
-[downloads page](docs/downloads.md). The macOS app is signed with a Developer ID and notarized by
-Apple. The Windows files are unsigned for now ([code signing and privacy](https://docs.solidcraft.io/code-signing-policy.html)),
-so SmartScreen may warn: choose **More info**, then **Run anyway**. On SolidCraft 0.11 to 0.14, download once by hand; see
-[updating](https://docs.solidcraft.io/guide/updates.html#updating-from-011-to-014).
-On Windows with SolidCraft 0.53 or earlier, also download the MSI or the portable ZIP once by hand: from
-0.58.0 the standalone x64 EXE is no longer published, so the in-app update can't finish. 0.54 and later
-update in the app as usual.
+The fork builds Windows and macOS only, and its releases are not published yet: the links above open
+its releases page.
+
+Upstream describes its own packages — ARM64 and 32-bit builds, the portable zip, .deb, .rpm,
+Flatpak and the rest — on its [downloads page](docs/downloads.md); those are not built here.
+
+The fork's macOS app is unsigned, so the first launch of a downloaded copy needs **Open** from the
+context menu (or System Settings › Privacy & Security › **Open Anyway**). Its Windows files are
+unsigned too ([code signing and privacy](https://docs.solidcraft.io/code-signing-policy.html)):
+SmartScreen may warn, choose **More info**, then **Run anyway**.
 
 ## What works
 
@@ -338,9 +340,10 @@ Tinkercad are trademarks of their respective owners, named only to describe comp
 [badge-linux]: https://img.shields.io/badge/Linux-AppImage-E95420?style=for-the-badge&logo=linux&logoColor=white
 [badge-snap]: https://img.shields.io/badge/Snap-Download-82BEA0?style=for-the-badge&logo=snapcraft&logoColor=white
 [badge-web]: https://img.shields.io/badge/Web-Try_in_browser-2EA44F?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIj48Y2lyY2xlIGN4PSIxMiIgY3k9IjEyIiByPSIxMCIvPjxwYXRoIGQ9Ik0yIDEyaDIwTTEyIDJhMTUgMTUgMCAwIDEgMCAyME0xMiAyYTE1IDE1IDAgMCAwIDAgMjAiLz48L3N2Zz4%3D
-[windows-msi]: https://github.com/tangency-labs/solidcraft/releases/latest/download/solidcraft-windows-x64.msi
-[macos-dmg]: https://github.com/tangency-labs/solidcraft/releases/latest/download/solidcraft-macos-aarch64.dmg
-[macos-intel-dmg]: https://github.com/tangency-labs/solidcraft/releases/latest/download/solidcraft-macos-x86_64.dmg
+[windows-msi]: https://github.com/Paliddo86/forgia/releases
+[macos-dmg]: https://github.com/Paliddo86/forgia/releases
+[macos-intel-dmg]: https://github.com/Paliddo86/forgia/releases
+[releases]: https://github.com/Paliddo86/forgia/releases
 [linux-appimage]: https://github.com/tangency-labs/solidcraft/releases/latest/download/solidcraft-linux-x86_64.AppImage
 [linux-snap]: https://github.com/tangency-labs/solidcraft/releases/latest/download/solidcraft-linux-x86_64.snap
 [snap-install]: https://docs.solidcraft.io/guide/getting-started.html#linux-snap
