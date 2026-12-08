@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/icons/app/linux/exports/hicolor/256x256/apps/io.tangencylabs.solidcraft.png" width="96" height="96" alt="SolidCraft" />
+  <img src="assets/icons/app/linux/exports/hicolor/256x256/apps/io.github.paliddo86.forgia.png" width="96" height="96" alt="Forgia" />
 </p>
 
-<h1 align="center">SolidCraft</h1>
+<h1 align="center">Forgia</h1>
 
 <p align="center">
   <strong>An open-source parametric 3D CAD application built in pure Rust.</strong><br />
@@ -19,7 +19,7 @@ are still upstream's.
 
 | | |
 |---|---|
-| Name and branding | **Forgia** (this fork). The upstream project is SolidCraft; identifiers, data paths and binaries keep their `solidcraft` names |
+| Name and branding | **Forgia** (this fork). The upstream project is SolidCraft; crate names, data paths and the design format keep their `solidcraft` names |
 | Default theme | The dark red/black "Forgia" themes, day and night (`forgia-dark`, `forgia-light`) |
 | `.f3d` import | Planned, next step: reading Autodesk Fusion 360 `.f3d` archives. Not in this branch |
 | CAM | Planned: a machining CAM section, which upstream does not have. Not in this branch |
