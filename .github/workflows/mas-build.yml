@@ -33,7 +33,7 @@ concurrency:
 jobs:
   mode:
     name: Decide what runs
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
     env:
@@ -58,7 +58,7 @@ jobs:
     name: Mac App Store build ${{ matrix.arch }}
     needs: mode
     if: needs.mode.outputs.mode != 'skip'
-    runs-on: blacksmith-6vcpu-macos-15
+    runs-on: macos-15
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -96,7 +96,7 @@ jobs:
   mas:
     name: Mac App Store package
     needs: [mode, mas-build]
-    runs-on: blacksmith-6vcpu-macos-15
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       MODE: ${{ needs.mode.outputs.mode }}
