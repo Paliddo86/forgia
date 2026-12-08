@@ -108,10 +108,7 @@ mod tests {
         let id = std::ffi::OsStr::new(APP_ID);
         assert_eq!(
             flatpak_twins(&ours, id, home),
-            [
-                home.join(".var/app/io.tangencylabs.solidcraft/data/solidcraft"),
-                home.join(".var/app/ai.storyteller.solidcraft/data/solidcraft")
-            ]
+            [home.join(".var/app/io.tangencylabs.solidcraft/data/solidcraft"), home.join(".var/app/ai.storyteller.solidcraft/data/solidcraft")]
         );
         // A path still spelled with a folder name of its own (the settings folder was renamed too)
         // keeps that name in the twins, so the old folders are found under either spelling.
