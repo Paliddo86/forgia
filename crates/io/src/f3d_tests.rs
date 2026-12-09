@@ -1711,7 +1711,7 @@ fn f3d_native_a_fillet_rounds_the_edge_its_points_name() {
     assert!(native.bodies[0].closed);
     assert!(native.features.iter().all(|feature| matches!(feature.status, crate::F3dRebuiltStatus::Built)), "{:?}", native.features);
 
-    let solidcraft_doc::FeatureKind::Fillet { edges, radius: stated, body, style, fit, corner, setbacks, turn, tangent_chain, edge_radii } =
+    let solidcraft_doc::FeatureKind::Fillet { edges, radius: stated, body, style, fit, corner, setbacks, turn, tangent_chain, edge_radii, faces: _ } =
         &native.doc.features[2].kind
     else {
         panic!("the third feature is the fillet")
