@@ -1112,8 +1112,8 @@ impl JsonSchema for MaxPoints {
     }
 }
 
-/// `history` of `doc.open`: rebuild a FreeCAD file's sketches and features, or bring in only
-/// its solids.
+/// `history` of `doc.open`: rebuild a FreeCAD or Fusion 360 file's sketches and features, or
+/// bring in only its solids.
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum HistoryParam {
@@ -1122,6 +1122,62 @@ pub enum HistoryParam {
     Features,
     /// Only the file's solids, as one Import feature.
     Solids,
+}
+
+/// `bindings` of `doc.open` and `file.insert_step`: what a user has stated about a Fusion 360
+/// `.f3d` file's history, read as `step_options` reads it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BindingsParam(pub solidcraft_io::F3dBindings);
+
+impl<'de> Deserialize<'de> for BindingsParam {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        crate::cmd::bindings_form(&Value::deserialize(d)?).map(BindingsParam).ok_or_else(|| D::Error::custom(whole(crate::cmd::BINDINGS_MESSAGE)))
+    }
+}
+
+impl JsonSchema for BindingsParam {
+    fn schema_name() -> Cow<'static, str> {
+        "BindingsParam".into()
+    }
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "description": "What a user has stated about a Fusion 360 `.f3d` file's history. A text names the loop its letters are cut into, and a hole names the thread it carries, so a history the file leaves open rebuilds instead of stopping on the question. A binding the rebuild cannot reproduce the file with is refused like any other difference.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "texts": {
+                    "description": "The profile each text of the file draws.",
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["sketch", "text", "profile"],
+                        "properties": {
+                            "sketch": {"description": "The sketch the text is in, by the file's identity.", "type": "string"},
+                            "text": {"description": "The text entity, by the file's identity (`needs`' `text.id`).", "type": "string"},
+                            "profile": {"description": "The curves of the loop the text is drawn into, by the file's identity (`needs`' `profiles[].curves`).", "type": "array", "items": {"type": "string"}}
+                        }
+                    }
+                },
+                "threads": {
+                    "description": "The thread each hole of the file carries.",
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["hole", "designation", "modeled"],
+                        "properties": {
+                            "hole": {"description": "The hole's feature, by the name the timeline gives it.", "type": "string"},
+                            "designation": {"description": "The thread's designation, as a drawing writes it: `M6x1` and the like.", "type": "string"},
+                            "class": {"description": "The tolerance class the thread is cut to, where the user names one.", "type": ["string", "null"]},
+                            "depth": {"description": "How deep the thread is cut, in millimetres; null for a thread through the hole.", "type": ["number", "null"]},
+                            "modeled": {"description": "Whether the thread is cut as geometry of its own.", "type": "boolean"}
+                        }
+                    }
+                }
+            }
+        })
+    }
 }
 
 /// `reader` of `doc.open` and `file.insert_step`: which reader reads a STEP, IGES, FreeCAD or
@@ -1253,10 +1309,16 @@ pub struct OpenParams {
     /// its parts) into a new history folder named `Group #N`. Default: false.
     #[serde(default)]
     pub folder: Option<bool>,
-    /// For a FreeCAD file only (ignored for other files): its sketches and features rebuilt as
-    /// SolidCraft features, or only its solids as one Import feature. Default: features.
+    /// For a FreeCAD or Fusion 360 file only (ignored for other files): its sketches and features
+    /// rebuilt as SolidCraft features, or only its solids as one Import feature. Default: features.
     #[serde(default)]
     pub history: Option<HistoryParam>,
+    /// For a Fusion 360 `.f3d` file with `history: features` (refused for any other file, and with
+    /// `history: solids`): what a user has stated about its history, so a text that names no
+    /// profile and a hole that names no thread rebuild instead of stopping the history. Default:
+    /// nothing stated: the reply's `needs` names what the file leaves open.
+    #[serde(default)]
+    pub bindings: Option<BindingsParam>,
     /// For a STEP (`.step`, `.stp`), IGES (`.igs`, `.iges`), FreeCAD or Rhino file (ignored for
     /// other files): which reader reads it.
     /// Default: solidcraft.
@@ -1619,15 +1681,20 @@ pub struct OpenedFile {
     /// saved-model cache, false when the file was imported afresh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import_reused: Option<bool>,
-    /// A FreeCAD file only: `"features"` when its sketches and features were rebuilt;
-    /// `"sketches"` when its sketches came in beside its solids, or alone when it has none;
-    /// absent when its solids came in alone as one Import feature.
+    /// A FreeCAD or Fusion 360 file only: `"features"` when its sketches and features were
+    /// rebuilt; `"sketches"` when its sketches came in beside its solids, or alone when it has
+    /// none; absent when its solids came in alone as one Import feature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<String>,
     /// A FreeCAD file only, with `history`: the ids of the features the rebuild added (with
     /// `sketches`, the sketches).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub features_added: Option<Vec<u64>>,
+    /// A Fusion 360 file whose history was not rebuilt: what the file left open, as the questions
+    /// its `bindings` answer. Absent when the history was rebuilt or the file leaves nothing open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<Value>")]
+    pub needs: Vec<solidcraft_io::F3dDecision>,
     /// A KiCad PCB opened from a project file: the board file that was read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board_path: Option<String>,

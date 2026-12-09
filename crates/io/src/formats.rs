@@ -328,6 +328,14 @@ pub static FORMATS: &[FormatSpec] = &[
         export: Some(ExportSpec { command: "file.export", format: None, options: &[], scope: ExportScope::Bodies, lossless: false }),
     },
     FormatSpec {
+        id: "f3d",
+        label: "Fusion 360",
+        extensions: &["f3d", "f3z"],
+        role: Role::Artifact,
+        import: Some(ImportSpec { target: ImportTarget::Brep, options: BREP_IMPORT, native_only: false }),
+        export: None,
+    },
+    FormatSpec {
         id: "kicad",
         label: "KiCad PCB",
         extensions: &["kicad_pcb", "kicad_pro"],

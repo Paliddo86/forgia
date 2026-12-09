@@ -275,6 +275,7 @@ mod extrude_face_snap;
 #[cfg(test)]
 mod extrude_new_sketch_tests;
 mod extrude_preview;
+pub(crate) mod f3d_bindings;
 mod file_load;
 mod file_picker;
 pub(crate) mod frame_watch;
@@ -1233,6 +1234,10 @@ pub struct SolveApp {
     pub stand_up_note_since: Option<f64>,
     /// An offer to stand bodies up that waits for their estimate (`stand_up::tick`).
     pub(crate) stand_up_later: Option<stand_up::Later>,
+    /// What a `.f3d` import left open, waiting for the dialog's answers (`f3d_bindings`).
+    pub(crate) f3d_bindings: Option<f3d_bindings::Offer>,
+    /// The answers to `.f3d` questions, by file digest (`f3d_bindings`).
+    pub(crate) f3d_bindings_answers: f3d_bindings::Answers,
     /// The anti-aliasing sample counts the scene colour/depth formats support (empty without a GPU).
     pub msaa_supported: Vec<u32>,
     /// The startup check selected 1x; Graphics explains the workaround.
@@ -1626,6 +1631,8 @@ impl SolveApp {
             stand_up_note: false,
             stand_up_note_since: None,
             stand_up_later: None,
+            f3d_bindings: None,
+            f3d_bindings_answers: Default::default(),
             msaa_supported: Vec::new(),
             msaa_compatibility: false,
             graphics_fallback: None,
@@ -4981,6 +4988,7 @@ impl SolveApp {
             self.cam.set_view(StandardView::Iso);
             self.fit_view();
         }
+        f3d_bindings::offer(self, path, &r);
         stand_up::offer(self, path, &[], Some(&r));
         // The import's warnings, as the desktop's open says them (`file_load`), before the
         // notices that follow it there too.
@@ -5091,6 +5099,7 @@ impl SolveApp {
         let params = self.load_params(path, options);
         let r = self.run(cmd, params)?;
         self.fit_view();
+        f3d_bindings::offer(self, path, &r);
         stand_up::offer(self, path, &before, Some(&r));
         if let Some(summary) = timeline::import_warning_status(self, &r) {
             self.set_status(summary, false);
@@ -6172,6 +6181,7 @@ impl SolveApp {
         recovery_ui::show(self, ui.ctx());
         mesh_units::show(self, ui.ctx());
         plugin_menu::show(self, ui.ctx());
+        f3d_bindings::show(self, ui.ctx());
         stand_up::show(self, ui.ctx());
         prefs_notice::show(self, ui.ctx());
         file_load::show_refusal(self, ui.ctx());

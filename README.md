@@ -21,10 +21,12 @@ are still upstream's.
 |---|---|
 | Name and branding | **Forgia** (this fork). The upstream project is SolidCraft; crate names, data paths and the design format keep their `solidcraft` names |
 | Default theme | The dark red/black "Forgia" themes, day and night (`forgia-dark`, `forgia-light`) |
-| `.f3d` import | Planned, next step: reading Autodesk Fusion 360 `.f3d` archives. Not in this branch |
+| `.f3d` import | Reading Fusion 360 archives (`.f3d`, `.f3z`): bodies, sketches, parameters and history, rebuilt as features. The binding dialog asks the user where a thread or a profile goes when the file cannot say |
 | CAM | Planned: a machining CAM section, which upstream does not have. Not in this branch |
 
-This fork is based on SolidCraft 0.58.3. The code stays MIT OR Apache-2.0 and the upstream copyright
+This fork carries its own version number; it starts at **1.0.0** and each release names the SolidCraft
+version the code is based on (`docs/fork-versioning.md`). This release is based on SolidCraft 0.58.3.
+The code stays MIT OR Apache-2.0 and the upstream copyright
 notices are kept in [`NOTICE`](NOTICE); SolidCraft's brand assets (its name, logo, app icon and brand
 kit) are not used, because Forgia has its own name, icon and themes. Forgia is not affiliated with,
 sponsored by or endorsed by the SolidCraft maintainers, and it is not affiliated with Autodesk.

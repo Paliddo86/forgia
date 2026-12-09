@@ -72,7 +72,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&OPEN_CONTRACT)
         .output(output_schema_for::<OpenResult>)
         .params(concat!(
-            "path: .sc design, a .scprt part or .scasm assembly (the same design file under another name; or a .solidcraft design from an earlier release), a .scdwg drawing file (opens the design it draws with the drawing open, as drawing.open_file; the reply's drawing_file names it), .dxf/.svg drawing (opens as a new, unsaved design with an XY sketch, using sketch.insert_dxf/sketch.insert_svg units and defaults), or a .step/.stp/.igs/.fcstd/.3dm/.3mf/.stl/.obj/.glb/.gltf/.kicad_pro/.kicad_pcb file (STEP, IGES, FreeCAD, Rhino, 3MF, STL, OBJ, glTF or KiCad PCB; opens as a new design holding the file as a component named after it, as file.insert_step and file.insert_mesh make), or a .ply/.pcd/.e57/.xyz/.pts/.asc point cloud (opens as a new design holding it, as pointcloud.insert makes; its `units` and `max_points` as there); ",
+            "path: .sc design, a .scprt part or .scasm assembly (the same design file under another name; or a .solidcraft design from an earlier release), a .scdwg drawing file (opens the design it draws with the drawing open, as drawing.open_file; the reply's drawing_file names it), .dxf/.svg drawing (opens as a new, unsaved design with an XY sketch, using sketch.insert_dxf/sketch.insert_svg units and defaults), or a .step/.stp/.igs/.fcstd/.3dm/.f3d/.3mf/.stl/.obj/.glb/.gltf/.kicad_pro/.kicad_pcb file (STEP, IGES, FreeCAD, Rhino, Fusion 360, 3MF, STL, OBJ, glTF or KiCad PCB; opens as a new design holding the file as a component named after it, as file.insert_step and file.insert_mesh make), or a .ply/.pcd/.e57/.xyz/.pts/.asc point cloud (opens as a new design holding it, as pointcloud.insert makes; its `units` and `max_points` as there); ",
             "new_tab?: bool (true opens the file in a tab of its own after the active one and shows it, even when the active design is empty, so the design that was open stays open; default false: a design that is not empty is kept in its tab and the file gets one, an empty one is replaced; a design already open in a tab is shown instead; a person in the middle of a dialog or tool at the window gets the tab behind the active one, so check document.list; the desktop window only); ",
             "tab?: whole number (the desktop app: open it as a design in a new tab at this place among the tabs, 0 the first, past the last at the end, never in place of the design shown; a design already open shows its tab instead; given with `new_tab`, the place wins; elsewhere ignored); ",
             "up?: z|y for a STEP, IGES, FreeCAD, Rhino or glTF file (see file.insert_step and file.insert_mesh); ",
@@ -85,7 +85,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "overwrite?: bool with `split_to_files` (default false: refuse when a target `.sc` already exists); ",
             "structure?: bool with `split_to_files` (default true: each linked assembly keeps its components, as component.insert_design with structure; false: each linked assembly is one component holding all its bodies); refused without `split_to_files`); ",
             "reuse_import?: bool (STEP/IGES: reuse an unchanged import from the local saved-model cache, default true; false recomputes without reading or writing the cache; → import_reused: bool, content_sha256: exact source digest. A design whose file keeps no model this build takes: false rebuilds it without reading or writing the model this build kept for it); ",
-            "history?: features|solids for a FreeCAD file (see file.insert_step); ",
+            "history?: features|solids for a FreeCAD or Fusion 360 file; bindings?: object for a .f3d file with history: features (see file.insert_step); ",
             "reader?: solidcraft|cadmpeg for a STEP, IGES, FreeCAD or Rhino file (see file.insert_step); ",
             "body_index?: zero-based body occurrence of a .step/.stp file, in the reader's order (SolidCraft reader only; see file.insert_step); ",
             "geometry?: meshes|exact for an OpenUSD file (see file.insert_mesh); ",
@@ -118,7 +118,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&INSERT_STEP_CONTRACT)
         .output(output_schema_for::<crate::schema::insert_step::InsertPartResult>)
         .params(concat!(
-            "path: STEP, IGES, FreeCAD .FCStd or Rhino .3dm file, or a file an installed, enabled importer plugin reads (routed to component.insert_design with format?, options?, name?, parent?, translate?, matrix?, tolerance?, axis?, angle?, origin?; importer files require a link and refuse STEP-only options). Built-in files (its bodies join the design as an Import base feature in a new component named after the file, placed in the active component; an assembly's products become nested components, a repeated part one component with an occurrence per placement, all held as one rigid group until component.unlock → component, component_name, occurrence, subcomponents?, rigid_members?: the occurrences its rigid group holds, group?: the folder, surface_bodies?: [{name, reason?}] the bodies that came in as open surfaces because no closed solid could be made of them (no volume, so clearance and interference checks cannot see them; the reason says why, and the warnings name any face left out; omitted when every body is a solid); ",
+            "path: STEP, IGES, FreeCAD .FCStd, Rhino .3dm or Fusion 360 .f3d file, or a file an installed, enabled importer plugin reads (routed to component.insert_design with format?, options?, name?, parent?, translate?, matrix?, tolerance?, axis?, angle?, origin?; importer files require a link and refuse STEP-only options). Built-in files (its bodies join the design as an Import base feature in a new component named after the file, placed in the active component; an assembly's products become nested components, a repeated part one component with an occurrence per placement, all held as one rigid group until component.unlock → component, component_name, occurrence, subcomponents?, rigid_members?: the occurrences its rigid group holds, group?: the folder, surface_bodies?: [{name, reason?}] the bodies that came in as open surfaces because no closed solid could be made of them (no volume, so clearance and interference checks cannot see them; the reason says why, and the warnings name any face left out; omitted when every body is a solid); ",
             "folder?: bool (default false; true: an assembly's import, which has subcomponents, goes into a new history folder named `Group #N`); ",
             "flatten?: bool (default false; true: every solid comes in as a body of the import's own component, with no subcomponents, occurrences, joints or rigid group: a part placed several times is one body per placement where the file places it, and, as no component says which part a body belongs to, its name is prefixed with the outermost named part holding it (`R63: Terminal`), a placeholder name (empty, a bare number, or an exporter's `… STEP translator …`) giving way to its nearest named product's); refused with `split_to_files`); ",
             "split_to_files?: bool (default false; a STEP `.step`/`.stp` file: true writes each leaf product once as a `.sc` and each assembly node as a `.sc` that links its children, under `split_folder`, then insert the top assembly; mutually exclusive with `flatten` → split_root, split_files); ",
@@ -128,7 +128,8 @@ pub static COMMANDS: &[CommandSpec] = &[
             "name? (the feature's and the component's); ",
             "up?: z|y (default z: the file's axes are kept; y: the file has Y up, so the import's component is turned a quarter turn about X, Y becoming Z → stand_up: its occurrence); ",
             "names?: auto|solid|product|instance (default auto: keep meaningful solid names, replace placeholders with the nearest named product, else instance; solid: the solid's own name; product: the part's name; instance: the occurrence's name, else the product's); ",
-            "history?: features|solids for a FreeCAD file (default features: its sketches and the Pad, Pocket, Revolution, Groove, Fillet, Chamfer and primitive features that use them are rebuilt as features in the new component, when every one can be and they build what the file holds → features_added, history: \"features\"; else, or with solids, the file's solids come in as an Import feature, and a warning says why the history was not rebuilt; with features, the file's sketches then come in beside the solids as editable sketches → features_added, history: \"sketches\"; a file with no solid or surface, only sketches, brings its sketches alone in the new component, with no bodies and a warning that it has no solids → features_added, history: \"sketches\"; with solids, such a file is refused, saying so); ",
+            "history?: features|solids for a FreeCAD or Fusion 360 file (default features: its sketches and the Pad, Pocket, Revolution, Groove, Fillet, Chamfer and primitive features that use them are rebuilt as features in the new component, when every one can be and they build what the file holds → features_added, history: \"features\"; else, or with solids, the file's solids come in as an Import feature, and a warning says why the history was not rebuilt; with features, the file's sketches then come in beside the solids as editable sketches → features_added, history: \"sketches\"; a file with no solid or surface, only sketches, brings its sketches alone in the new component, with no bodies and a warning that it has no solids → features_added, history: \"sketches\"; with solids, such a file is refused, saying so; a .f3d file's history rebuilds when its features build the file's own body, and is otherwise imported as its bodies with the reason); ",
+            "bindings?: object of what a user has stated about a .f3d file's history, `{texts: [{sketch, text, profile: [curves]}], threads: [...]}`, refused for any other file and with history: solids; it answers the questions the reply's `needs` names, so a text of the file draws the loop its letters are cut into instead of stopping the history; ",
             "reader?: solidcraft|cadmpeg for a .step/.stp, .igs/.iges, FreeCAD or Rhino file (default solidcraft: SolidCraft's own STEP or IGES reader, which keeps the STEP text (an IGES file restated as STEP), a FreeCAD or Rhino file's solids restated as STEP by cadmpeg's STEP writer first; cadmpeg: cadmpeg's model read straight into B-rep records, with no STEP text in between, a STEP or IGES file decoded by cadmpeg's STEP or IGES decoder, to compare the two; `flatten` works with either); ",
             "body_index?: zero-based STEP body occurrence in the reader's order, counting a body that cannot be read and each placement of a repeated part (.step/.stp, SolidCraft reader only); only that body is converted, with its placement and product names, and the design keeps the choice; an index past the last body, or a file or reader that cannot select, is refused; default: every body; ",
             "matrix?: [12 or 16 numbers] (where the new component's occurrence sits in the active component, after `up`: a rigid row-major 3x4 rotation-and-translation or 4x4 matrix, flat or as rows, as occurrence.move takes it, its translation column (entries 4, 8 and 12) numbers or length expressions: one that names a parameter is kept, and the import follows the parameter when it changes (a grounded one stays); a scale, shear or mirror is refused before the file is read); ",
@@ -543,6 +544,23 @@ pub(crate) fn names_form(v: &Value) -> Option<solidcraft_io::StepNames> {
     v.as_str().and_then(solidcraft_io::StepNames::parse)
 }
 
+/// What `bindings` says when it is not the answers a `.f3d` file's history takes, as `step_options`
+/// and the command schemas have it.
+pub(crate) const BINDINGS_MESSAGE: &str =
+    "`bindings` must be an object of the answers a `.f3d` file's history takes: `texts` (each of `sketch`, `text` and `profile`) and `threads`";
+
+/// What `bindings` says on a file that is not a `.f3d` file, as `check_step_bindings` has it.
+pub(crate) const BINDINGS_FILE_MESSAGE: &str = "`bindings` applies to a Fusion 360 `.f3d` file only";
+
+/// What `bindings` says without `history: features`, as `check_step_bindings` has it.
+pub(crate) const BINDINGS_HISTORY_MESSAGE: &str =
+    "`bindings` needs `history: \"features\"`: it answers what a `.f3d` file's rebuilt history leaves open, and with `solids` no history is rebuilt";
+
+/// `bindings` as the answers a `.f3d` file's history takes, `None` for anything that is not one.
+pub(crate) fn bindings_form(v: &Value) -> Option<solidcraft_io::F3dBindings> {
+    serde_json::from_value(v.clone()).ok()
+}
+
 /// What `reader` says when it is neither reader, as `step_options` and the command schemas have it.
 pub(crate) const READER_MESSAGE: &str =
     "`reader` must be \"solidcraft\" (SolidCraft's own STEP and IGES readers) or \"cadmpeg\" (cadmpeg's model read into records)";
@@ -575,6 +593,10 @@ pub(super) struct StepOptions {
     folder: bool,
     /// A FreeCAD file's feature history is rebuilt as features (else only its solids come in).
     history: bool,
+    /// What a user has stated about a Fusion 360 file's history (`bindings`), which its rebuild
+    /// answers its questions with; empty (the default) states nothing. Only a `.f3d` file with
+    /// `history: features` takes it.
+    bindings: solidcraft_io::F3dBindings,
     /// `flatten: true` (`file.insert_step` only): every solid a body of the import's component,
     /// with no components below it and no joints (`import::Tree::StepFlat`), and bodies named
     /// after their part where the file gives them a placeholder. `false` (the default) keeps the
@@ -642,11 +664,16 @@ fn step_options(p: &Value, cmd: &str) -> Result<StepOptions> {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_u64().and_then(|i| usize::try_from(i).ok()).ok_or_else(|| bad(cmd, BODY_INDEX_NUMBER_MESSAGE))?),
     };
+    let bindings = match p.get("bindings") {
+        None | Some(Value::Null) => solidcraft_io::F3dBindings::default(),
+        Some(v) => bindings_form(v).ok_or_else(|| bad(cmd, BINDINGS_MESSAGE))?,
+    };
     Ok(StepOptions {
         y_up,
         names,
         folder,
         history,
+        bindings,
         flatten: false,
         reader,
         body_index,
@@ -669,6 +696,22 @@ pub fn staged_step_body_index(p: &Value, cmd: &str) -> Result<Option<usize>> {
 fn check_step_body_index(path: &str, options: &StepOptions, cmd: &str) -> Result<()> {
     if options.body_index.is_some() && !options.reader.supports_body_selection(path) {
         return Err(bad(cmd, BODY_INDEX_FILE_MESSAGE));
+    }
+    Ok(())
+}
+
+/// `bindings` is what a user has stated about a Fusion 360 file's history: a history that is
+/// rebuilt, so a file that is not `.f3d` and an open with `history: solids` take none. An empty
+/// set of answers states nothing and is accepted anywhere, as an empty `{}` says nothing.
+fn check_step_bindings(path: &str, options: &StepOptions, cmd: &str) -> Result<()> {
+    if options.bindings == solidcraft_io::F3dBindings::default() {
+        return Ok(());
+    }
+    if !solidcraft_io::is_f3d_path(path) {
+        return Err(bad(cmd, BINDINGS_FILE_MESSAGE));
+    }
+    if !options.history {
+        return Err(bad(cmd, BINDINGS_HISTORY_MESSAGE));
     }
     Ok(())
 }
@@ -782,7 +825,8 @@ pub(super) fn add_step(s: &mut Session, path: &str, name: Option<&str>, options:
 }
 
 /// Add a STEP, IGES or native CAD file's `bytes`. A FreeCAD file's sketches and features come in
-/// when they can all be rebuilt and build what the file holds; else its solids, saying why.
+/// when they can all be rebuilt and build what the file holds; else its solids, saying why. A
+/// Fusion 360 file's history comes in when it builds the file's own bodies.
 fn add_step_bytes(
     s: &mut Session,
     path: &str,
@@ -791,6 +835,9 @@ fn add_step_bytes(
     bytes: &[u8],
     profiled: Option<solidcraft_profile::Mark>,
 ) -> Result<Value> {
+    if options.history && solidcraft_io::is_f3d_path(path) {
+        return add_f3d(s, path, name, options, bytes, profiled);
+    }
     let mut not_rebuilt = None;
     if options.history && solidcraft_io::is_freecad_path(path) {
         match solidcraft_io::native_cad_design(bytes, path) {
@@ -800,7 +847,7 @@ fn add_step_bytes(
             // it was (the attempt is put back).
             Ok(design) => {
                 let before = DesignSnapshot::of(s);
-                match add_rebuilt(s, path, name, options, &design, bytes) {
+                match add_rebuilt(s, path, name, options, &design, bytes, FREECAD) {
                     Ok(out) => return Ok(out),
                     Err(e) => {
                         before.restore(s);
@@ -825,6 +872,46 @@ fn add_step_bytes(
     if freecad_history {
         add_freecad_sketches(s, path, bytes, &mut reply);
     }
+    Ok(reply)
+}
+
+/// The program a repaired FreeCAD history is named after.
+const FREECAD: &str = "FreeCAD";
+/// The program a repaired Fusion 360 history is named after ([`add_rebuilt`]'s reply's `system`).
+const FUSION_360: &str = "Fusion 360";
+
+/// A Fusion 360 file's `bytes` with its history (`history: features`): its sketches and features
+/// come in when the rebuild builds the file's own body; else the file's bodies, which
+/// [`solidcraft_io::f3d_import`] already restated as the text the rebuild was measured against, so
+/// the file is read once for both. What the file leaves open travels back in `needs`, and a
+/// refusal is not asked again.
+fn add_f3d(
+    s: &mut Session,
+    path: &str,
+    name: Option<&str>,
+    options: &StepOptions,
+    bytes: &[u8],
+    profiled: Option<solidcraft_profile::Mark>,
+) -> Result<Value> {
+    let solidcraft_io::F3dImport { design, step, warnings, needs } =
+        solidcraft_io::f3d_import(bytes, path, &options.bindings).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+    let mut not_rebuilt = None;
+    if let Some(design) = design {
+        let design = solidcraft_io::NativeDesign { doc: design.doc, warnings: design.warnings };
+        let before = DesignSnapshot::of(s);
+        match add_rebuilt(s, path, name, options, &design, bytes, FUSION_360) {
+            Ok(out) => return Ok(out),
+            Err(e) => {
+                before.restore(s);
+                not_rebuilt = Some(format!("the feature history was not rebuilt, so the file's bodies were imported instead: {e}"));
+            }
+        }
+    }
+    let mut sf = solidcraft_io::restated_step_import_feature(&step, path, options.names, options.body_index)
+        .map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+    sf.warnings.splice(0..0, not_rebuilt.into_iter().chain(warnings));
+    let mut reply = add_read_step(s, path, name, options, sf, bytes, profiled)?;
+    reply["needs"] = serde_json::to_value(&needs).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
     Ok(reply)
 }
 
@@ -941,6 +1028,7 @@ fn add_read_step(
             preprocessor_version: sf.import.preprocessor.clone(),
             description: sf.import.description.clone(),
         }),
+        needs: Vec::new(),
     };
     serde_json::to_value(reply).map_err(|e| EngineError::Other(format!("{path}: {e}")))
 }
@@ -984,6 +1072,10 @@ fn next_group_name(doc: &Document) -> String {
 fn import_key_options(options: &StepOptions) -> Value {
     let mut key =
         json!({"y_up": options.y_up, "names": format!("{:?}", options.names), "folder": options.folder, "reader": format!("{:?}", options.reader)});
+    // A `.f3d` file opened with its history is the built design, or its bodies: the same file is
+    // two different imports, and what a user answered about it is a third.
+    key["history"] = json!(options.history);
+    key["bindings"] = serde_json::to_value(&options.bindings).unwrap_or(Value::Null);
     if let Some(index) = options.body_index {
         key["body_index"] = json!(index);
     }
@@ -1004,6 +1096,7 @@ fn open_step(
     let profiled = solidcraft_profile::enabled().then(solidcraft_profile::mark);
     let options = step_options(p, "doc.open")?;
     check_step_body_index(path, &options, "doc.open")?;
+    check_step_bindings(path, &options, "doc.open")?;
     let reuse = match p.get("reuse_import") {
         None | Some(Value::Null) => true,
         Some(Value::Bool(reuse)) => *reuse,
@@ -1068,7 +1161,8 @@ pub(super) fn write_import_cache(
     cache.write_after(key, doc.clone(), saved, reply.clone(), move |saved| pending.settle(saved));
 }
 
-/// Add a FreeCAD file's rebuilt history (`design`) in a new component named after the file.
+/// Add a rebuilt history (`design`) in a new component named after the file, `system` naming the
+/// program it was read from (a rebuilt history has no restated STEP header to take it from).
 fn add_rebuilt(
     s: &mut Session,
     path: &str,
@@ -1076,6 +1170,7 @@ fn add_rebuilt(
     options: &StepOptions,
     design: &solidcraft_io::NativeDesign,
     bytes: &[u8],
+    system: &str,
 ) -> Result<Value> {
     let cname = import::component_name(path, name);
     let (ids, placed) = import::add_design(s, design, &cname)?;
@@ -1093,7 +1188,7 @@ fn add_rebuilt(
         features_added: Some(ids),
         // A rebuilt history has no restated STEP header to take it from: name the program the
         // file was read from.
-        system: "FreeCAD".to_string(),
+        system: system.to_string(),
         content_sha256: {
             use sha2::{Digest, Sha256};
             format!("{:x}", Sha256::digest(bytes))
@@ -1115,6 +1210,7 @@ fn add_rebuilt(
         split_files: None,
         surface_bodies: Vec::new(),
         step_import: None,
+        needs: Vec::new(),
     };
     serde_json::to_value(reply).map_err(|e| EngineError::Other(format!("{path}: {e}")))
 }
@@ -1190,6 +1286,7 @@ fn add_sketches_alone(
         split_files: None,
         surface_bodies: Vec::new(),
         step_import: None,
+        needs: Vec::new(),
     };
     serde_json::to_value(reply).map_err(|e| EngineError::Other(format!("{path}: {e}")))
 }
@@ -1340,6 +1437,7 @@ fn add_usd_exact(s: &mut Session, path: &str, name: Option<&str>, y_up: Option<b
         names: solidcraft_io::StepNames::default(),
         folder: false,
         history: false,
+        bindings: solidcraft_io::F3dBindings::default(),
         flatten: false,
         reader: solidcraft_io::StepReader::Cadmpeg,
         body_index: None,
@@ -1544,7 +1642,7 @@ fn insert_step(s: &mut Session, p: &Value) -> Result<Value> {
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| ["sc", "solidcraft", "json"].iter().any(|d| e.eq_ignore_ascii_case(d)));
-        let message = "only STEP, IGES, FreeCAD and Rhino files (.step, .stp, .igs, .iges, .fcstd, .3dm) can be inserted";
+        let message = "only STEP, IGES, FreeCAD, Rhino and Fusion 360 files (.step, .stp, .igs, .iges, .fcstd, .3dm, .f3d) can be inserted";
         return Err(bad(
             cmd,
             if design {
@@ -1561,6 +1659,7 @@ fn insert_step(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let mut options = step_options(p, cmd)?;
     check_step_body_index(path, &options, cmd)?;
+    check_step_bindings(path, &options, cmd)?;
     // The translation column may be length expressions that name parameters (#8192): the
     // occurrence keeps them and follows them.
     let mut kept = [None, None, None];
@@ -2412,6 +2511,7 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
         // Split a STEP assembly to linked `.sc` files, then open the top assembly as a design.
         if split_step::is_step_file(path) {
             let mut options = step_options(p, "doc.open")?;
+            check_step_bindings(path, &options, "doc.open")?;
             if split_step::read_split_flags(p, "doc.open", &mut options)? {
                 let folder = split_step::split_folder_of(path, &options)?;
                 let overwrite = split_step::read_overwrite(p, "doc.open")?;
@@ -2486,6 +2586,7 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
             import_reused: r.import_reused,
             history: r.history,
             features_added: r.features_added,
+            needs: r.needs,
             board_path: r.board_path,
             board_solid: r.board_solid,
             param_warnings: Vec::new(),
@@ -2995,12 +3096,16 @@ struct ImportedFile {
     content_sha256: Option<String>,
     #[serde(default)]
     import_reused: Option<bool>,
-    /// FreeCAD only: the rebuilt history (`features`) or the sketches (`sketches`) came in.
+    /// A FreeCAD or Fusion 360 file's rebuilt history (`features`) or sketches (`sketches`) came in.
     #[serde(default)]
     history: Option<String>,
     /// With `history`: the ids of the features it added.
     #[serde(default)]
     features_added: Option<Vec<u64>>,
+    /// A Fusion 360 file whose history was not rebuilt: what the file left open, as the questions
+    /// a caller answers with `bindings`.
+    #[serde(default)]
+    needs: Vec<solidcraft_io::F3dDecision>,
     #[serde(default)]
     board_path: Option<String>,
     #[serde(default)]

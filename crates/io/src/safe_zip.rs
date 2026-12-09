@@ -7,6 +7,11 @@ use std::io::{Cursor, Read as _, Write as _};
 
 use unicode_normalization::UnicodeNormalization as _;
 
+/// The largest Zstandard window [`read`] lets an entry's frame ask for, in bytes: the streams
+/// Fusion writes fit far inside it, and a hostile frame cannot ask for the 128 MiB the format
+/// allows.
+const MAX_WINDOW: u64 = 8 << 20;
+
 /// Ceilings for [`read`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -139,7 +144,9 @@ pub fn read(zip: &[u8], limits: Limits) -> Result<Vec<File>, Error> {
     let mut names = Names::default();
     let mut total = 0u64;
     for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).map_err(|e| Error::NotAZip(e.to_string()))?;
+        // The headers first, and copied out of the archive: reading the bytes needs it mutably, and
+        // every refusal below comes before a decompressor is opened.
+        let entry = archive.by_index_data(index).map_err(|e| Error::NotAZip(e.to_string()))?;
         let name = entry.name().map_err(|e| Error::NotAZip(e.to_string()))?.into_owned();
         let shown: String = name.chars().filter(|c| !c.is_control()).take(200).collect();
         let unsafe_entry = |reason| Error::UnsafeEntry { entry: shown.clone(), reason };
@@ -159,12 +166,28 @@ pub fn read(zip: &[u8], limits: Limits) -> Result<Vec<File>, Error> {
         if directory && entry.size() != 0 {
             return Err(unsafe_entry("a directory with file data"));
         }
-        if entry.size() > limits.max_entry_bytes {
+        // The declared size, CRC32 and compression method, copied out before the bytes are read:
+        // a Zstandard entry is decoded from the raw path, which verifies neither.
+        let size = entry.size();
+        let crc = entry.crc32();
+        let compression = entry.compression();
+        if size > limits.max_entry_bytes {
             return Err(Error::EntryTooLarge { entry: shown, limit: limits.max_entry_bytes });
         }
         let room = if directory { 0 } else { limits.max_entry_bytes.min(limits.max_total_bytes - total) };
-        let mut bytes = Vec::with_capacity(entry.size().min(room) as usize);
-        (&mut entry).take(room.saturating_add(1)).read_to_end(&mut bytes).map_err(|e| Error::NotAZip(format!("{shown}: {e}")))?;
+        let bytes = if compression == zip::CompressionMethod::ZSTD {
+            // The crate has no Zstandard decompressor without its `zstd` feature, which links the C
+            // `zstd-sys`; the frame is decoded from the raw entry by the decoder already in the
+            // tree through cadmpeg.
+            zstd_bytes(&mut archive, index, size, room, &shown)?
+        } else {
+            // Stored and deflated, and any other method: the crate's own reader, and its own
+            // "compression method not supported" when this build has no decompressor for it.
+            let mut entry = archive.by_index(index).map_err(|e| Error::NotAZip(e.to_string()))?;
+            let mut bytes = Vec::with_capacity(size.min(room) as usize);
+            (&mut entry).take(room.saturating_add(1)).read_to_end(&mut bytes).map_err(|e| Error::NotAZip(format!("{shown}: {e}")))?;
+            bytes
+        };
         let len = bytes.len() as u64;
         if len > limits.max_entry_bytes {
             return Err(Error::EntryTooLarge { entry: shown, limit: limits.max_entry_bytes });
@@ -172,8 +195,13 @@ pub fn read(zip: &[u8], limits: Limits) -> Result<Vec<File>, Error> {
         if len > room {
             return Err(Error::TooLarge { limit: limits.max_total_bytes });
         }
-        if len != entry.size() {
+        if len != size {
             return Err(Error::NotAZip(format!("{shown}: the entry size disagrees with its data")));
+        }
+        // The raw path has none of the crate's own verification behind it, so the Zstandard
+        // frame's CRC32 is checked here.
+        if compression == zip::CompressionMethod::ZSTD && crc32fast::hash(&bytes) != crc {
+            return Err(Error::NotAZip(format!("{shown}: the Zstandard frame does not match the CRC32 the entry declares")));
         }
         total += len;
         if !directory {
@@ -181,6 +209,28 @@ pub fn read(zip: &[u8], limits: Limits) -> Result<Vec<File>, Error> {
         }
     }
     Ok(files)
+}
+
+/// The bytes of the Zstandard entry at `index`, decoded by `ruzstd` from the entry's raw
+/// (still compressed) bytes, at most `room + 1` of them: one byte past the caller's budget is
+/// enough for [`read`] to refuse a frame that inflates past it, so a bomb is an error and never a
+/// full allocation.
+fn zstd_bytes<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    index: usize,
+    size: u64,
+    room: u64,
+    shown: &str,
+) -> Result<Vec<u8>, Error> {
+    let raw = archive.by_index_raw(index).map_err(|e| Error::NotAZip(e.to_string()))?;
+    let mut frame = ruzstd::decoding::StreamingDecoder::new_with_max_window_size(raw, MAX_WINDOW)
+        .map_err(|e| Error::NotAZip(format!("{shown}: not a Zstandard frame ({e})")))?;
+    let mut bytes = Vec::with_capacity(size.min(room) as usize);
+    (&mut frame)
+        .take(room.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| Error::NotAZip(format!("{shown}: the Zstandard frame does not decode ({e})")))?;
+    Ok(bytes)
 }
 
 /// A deflated `.zip` of `files` (path, bytes), in order: for packaging and tests.
@@ -292,5 +342,136 @@ mod tests {
         let central = corrupt_directory.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
         corrupt_directory[central + 16..central + 20].copy_from_slice(&1u32.to_le_bytes());
         assert!(matches!(read(&corrupt_directory, LIMITS), Err(Error::NotAZip(_))));
+    }
+
+    fn u16_at(zip: &mut Vec<u8>, value: u16) {
+        zip.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn u32_at(zip: &mut Vec<u8>, value: u32) {
+        zip.extend_from_slice(&value.to_le_bytes());
+    }
+
+    /// A `.zip` of one regular file `name` whose bytes are `raw`, tagged with the compression
+    /// `method`, the length `size` and the CRC `crc` it declares, in the local header and in the
+    /// central directory (APPNOTE 4.3.7, 4.3.12, 4.3.16). Built by hand because the `zip` crate
+    /// cannot write a method it has no encoder for, which is how a Zstandard entry arrives.
+    fn with_method(name: &str, method: u16, raw: &[u8], size: u32, crc: u32) -> Vec<u8> {
+        let name = name.as_bytes();
+        let name_len = u16::try_from(name.len()).unwrap();
+        let compressed = u32::try_from(raw.len()).unwrap();
+        let mut zip = Vec::new();
+        u32_at(&mut zip, 0x0403_4b50);
+        u16_at(&mut zip, 20);
+        u16_at(&mut zip, 0);
+        u16_at(&mut zip, method);
+        u16_at(&mut zip, 0);
+        u16_at(&mut zip, 0);
+        u32_at(&mut zip, crc);
+        u32_at(&mut zip, compressed);
+        u32_at(&mut zip, size);
+        u16_at(&mut zip, name_len);
+        u16_at(&mut zip, 0);
+        zip.extend_from_slice(name);
+        zip.extend_from_slice(raw);
+        let directory = u32::try_from(zip.len()).unwrap();
+        u32_at(&mut zip, 0x0201_4b50);
+        u16_at(&mut zip, 20);
+        u16_at(&mut zip, 20);
+        u16_at(&mut zip, 0);
+        u16_at(&mut zip, method);
+        u16_at(&mut zip, 0);
+        u16_at(&mut zip, 0);
+        u32_at(&mut zip, crc);
+        u32_at(&mut zip, compressed);
+        u32_at(&mut zip, size);
+        u16_at(&mut zip, name_len);
+        u16_at(&mut zip, 0);
+        u16_at(&mut zip, 0);
+        u16_at(&mut zip, 0);
+        u16_at(&mut zip, 0);
+        u32_at(&mut zip, 0);
+        u32_at(&mut zip, 0);
+        zip.extend_from_slice(name);
+        let size_of_directory = u32::try_from(zip.len()).unwrap() - directory;
+        u32_at(&mut zip, 0x0605_4b50);
+        u16_at(&mut zip, 0);
+        u16_at(&mut zip, 0);
+        u16_at(&mut zip, 1);
+        u16_at(&mut zip, 1);
+        u32_at(&mut zip, size_of_directory);
+        u32_at(&mut zip, directory);
+        u16_at(&mut zip, 0);
+        zip
+    }
+
+    /// The bytes of `bytes` as one Zstandard frame, the way a writer that chose method 93 stores
+    /// them.
+    fn zstd_frame(bytes: &[u8]) -> Vec<u8> {
+        ruzstd::encoding::compress_to_vec(bytes, ruzstd::encoding::CompressionLevel::Fastest)
+    }
+
+    /// The `.f3d` case: an entry whose method is Zstandard, 93, which this build's `zip` has no
+    /// decompressor for and `safe_zip` decodes itself.
+    #[test]
+    fn reads_a_zstandard_entry() {
+        let original: Vec<u8> = (0..4096).map(|i| b"f3d-part"[i % 8]).collect();
+        let frame = zstd_frame(&original);
+        assert!(frame.len() < original.len(), "a compressed frame: {}", frame.len());
+        let zip = with_method("part.f3d", 93, &frame, u32::try_from(original.len()).unwrap(), crc32fast::hash(&original));
+        let files = read(&zip, LIMITS).expect("the Zstandard entry reads");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "part.f3d");
+        assert_eq!(files[0].bytes, original, "the bytes come back exactly");
+    }
+
+    /// A Zstandard frame that unpacks past the caller's budget is refused whole, whatever the
+    /// entry's headers claim: the frame is read one byte past the budget, never in full.
+    #[test]
+    fn a_zstandard_bomb_is_refused_whole() {
+        let big = vec![0u8; 3 << 20];
+        let frame = zstd_frame(&big);
+        assert!(frame.len() < 64 << 10, "a few KiB: {}", frame.len());
+        let honest = with_method("zeros", 93, &frame, u32::try_from(big.len()).unwrap(), crc32fast::hash(&big));
+        assert!(matches!(read(&honest, LIMITS), Err(Error::EntryTooLarge { .. })));
+        // The entry declares 16 bytes and unpacks to three megabytes: the budget stops it.
+        let lying = with_method("zeros", 93, &frame, 16, crc32fast::hash(&big));
+        assert!(matches!(read(&lying, LIMITS), Err(Error::EntryTooLarge { .. })));
+    }
+
+    /// A broken Zstandard entry is an error, never a panic: not a frame at all, a truncated frame,
+    /// and a frame whose bytes are not the ones the entry's CRC32 declares.
+    #[test]
+    fn a_corrupt_zstandard_entry_is_refused() {
+        let original = vec![7u8; 4096];
+        let frame = zstd_frame(&original);
+        let size = u32::try_from(original.len()).unwrap();
+        let crc = crc32fast::hash(&original);
+        let not_a_frame = with_method("x", 93, b"\x28\xb5\x2f\xfd not a frame", size, crc);
+        assert!(matches!(read(&not_a_frame, LIMITS), Err(Error::NotAZip(_))));
+        let truncated = with_method("x", 93, &frame[..frame.len() - 1], size, crc);
+        assert!(matches!(read(&truncated, LIMITS), Err(Error::NotAZip(_))));
+        let other = zstd_frame(&vec![9u8; 4096]);
+        let wrong_crc = with_method("x", 93, &other, size, crc);
+        assert!(matches!(read(&wrong_crc, LIMITS), Err(Error::NotAZip(_))));
+    }
+
+    /// A method this build has no decompressor for keeps the crate's own message, with its number:
+    /// 14 is LZMA.
+    #[test]
+    fn an_unsupported_method_still_names_its_number() {
+        let lzma = with_method("x", 14, b"payload", 7, 0);
+        let error = read(&lzma, LIMITS).unwrap_err();
+        assert!(error.to_string().contains("compression method not supported: 14"), "{error}");
+    }
+
+    /// The methods this build always read still read: 3MF is deflated, and a stored entry is
+    /// untouched.
+    #[test]
+    fn stored_and_deflated_entries_still_read() {
+        let files = read(&with("stored.part", None, b"plain bytes"), LIMITS).unwrap();
+        assert_eq!(files[0].bytes, b"plain bytes");
+        let files = read(&write(&[("3D/3dmodel.model", b"deflated bytes")]).unwrap(), LIMITS).unwrap();
+        assert_eq!(files[0].bytes, b"deflated bytes");
     }
 }

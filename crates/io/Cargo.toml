@@ -47,6 +47,14 @@ solidcraft-sketch = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 zip = { workspace = true }
+# Zstandard entries in a `.f3d` zip (compression method 93), and the zstd frames in KiCad boards and
+# Blender files, are decoded by `ruzstd` in `src/safe_zip.rs`: `zip`'s own `zstd` feature links the
+# C `zstd-sys`, which is not pure Rust and not wasm32, and this decoder is already in the tree
+# through cadmpeg at the version the lock resolves (MIT, `no_std`, native and browser builds).
+ruzstd = { workspace = true }
+# The CRC32 a Zstandard entry declares: `zip` checks none on its raw read path, so `src/safe_zip.rs`
+# does (already in the tree through `zip` and cadmpeg).
+crc32fast = { workspace = true }
 quick-xml = { workspace = true }
 gltf = { workspace = true }
 serde = { workspace = true }
@@ -56,6 +64,12 @@ chardetng = { workspace = true }
 encoding_rs = { workspace = true }
 # FreeCAD, Rhino, OpenUSD and IGES import read through crates/cadmpeg (RFC 0021).
 solidcraft-cadmpeg = { workspace = true }
+# Fusion 360 (`.f3d`/`.f3z`) import (src/f3d) reads cadmpeg's neutral model and its history
+# directly, as does the FreeCAD history rebuild's edge lookup: the same pinned crates crates/cadmpeg
+# uses, with the `f3d` codec (vendored by `[patch.crates-io]`).
+cadmpeg-core = { workspace = true }
+cadmpeg-ir = { workspace = true }
+cadmpeg-registry = { workspace = true }
 # Sheet PNGs (src/paper/png.rs).
 png = { workspace = true }
 tiny-skia = { workspace = true }
@@ -68,8 +82,6 @@ cavalier_contours = { version = "0.9.0", default-features = false }
 # Sheet PDFs (src/paper/pdf.rs); flate2 also reads gzip-framed Blender documents (src/blend).
 pdf-writer = { workspace = true }
 flate2 = { workspace = true }
-# The zstd frames in KiCad boards and Blender files.
-ruzstd = { workspace = true }
 # Exported mesh file names in NFC, so one name in two Unicode forms is one file (src/urdf.rs);
 # MIT OR Apache-2.0.
 unicode-normalization = { version = "0.1.26", default-features = false }

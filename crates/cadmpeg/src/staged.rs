@@ -3,14 +3,16 @@
 //!
 //! - [`restate_as_step`]: a FreeCAD or Rhino file as STEP text, the route those files take by
 //!   default until RFC step 4 reads them straight to records.
+//! - [`decode`]: a Fusion 360 file's whole neutral model, which `crates/io`'s `f3d` module reads
+//!   for the design history it rebuilds, as its codec's own IR.
 //! - [`step_records`]: a STEP file read with cadmpeg's STEP decoder, until step 5 leaves STEP to
 //!   SolidCraft's own reader.
 //! - [`export_step`] and [`step_needs`]: a model written as STEP by cadmpeg's STEP writer, until
 //!   step 5.
 //!
-//! [`restate_as_step`] and [`step_records`] are the only functions here that name a cadmpeg type
-//! inside. The module is hidden from the documentation and goes when its last caller does. None of
-//! it is guarded: each caller in `crates/io` guards its call.
+//! [`decode`] is the one function here whose result names a cadmpeg type outside. The module is
+//! hidden from the documentation and goes when its last caller does. None of it is guarded: each
+//! caller in `crates/io` guards its call.
 
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::codec::write::{EncodeInput, target::TargetRequest};
@@ -21,7 +23,7 @@ use crate::records;
 /// `bytes` (a file called `name`, extension `ext`) decoded with the codec cadmpeg detects from the
 /// bytes, else the one the extension names, if it is one of `codecs` (cadmpeg codec ids), under
 /// decode caps scaled with the size limit `max_bytes`. Returns the codec id and the whole model.
-fn decode(name: &str, ext: &str, bytes: &[u8], codecs: &[&str], max_bytes: u64) -> Result<(String, DecodeResult), String> {
+pub fn decode(name: &str, ext: &str, bytes: &[u8], codecs: &[&str], max_bytes: u64) -> Result<(String, DecodeResult), String> {
     crate::decode::decode(name, ext, bytes, codecs, max_bytes).map_err(|e| e.to_string())
 }
 

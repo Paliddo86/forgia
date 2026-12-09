@@ -7,9 +7,10 @@
 //! switch "Import with cadmpeg", off by default) the model is read straight into B-rep records
 //! ([`native_cad_records`]) and the Import feature keeps those records, with no STEP text in between.
 //!
-//! Only codecs for open formats are compiled in (the workspace enables cadmpeg-registry's
-//! `fcstd`, `iges`, `rhino`, `step` and `usd` features alone). cadmpeg's codecs for commercial formats, and its
-//! `sat` codec (a ShapeManager stream decoder that reads ACIS as one dialect), are not built.
+//! Only codecs for the formats we read are compiled in (the workspace enables cadmpeg-registry's
+//! `fcstd`, `f3d`, `iges`, `rhino`, `step` and `usd` features). cadmpeg's codecs for the other
+//! commercial formats (sldprt, inventor, catia, creo, nx), and its `sat` codec (a ShapeManager
+//! stream decoder that reads ACIS as one dialect), are not built.
 //!
 //! Every file is decoded, and every model read into records, by `crates/cadmpeg`
 //! ([`solidcraft_cadmpeg::import`], and `solidcraft_cadmpeg::staged` for the routes that have not
@@ -571,6 +572,22 @@ pub fn native_cad_shapeless_sketches(bytes: &[u8], file: &str) -> Option<Result<
     solidcraft_kernel::guard("cadmpeg sketches", || Ok(convert::shapeless_sketches(&name, bytes))).ok().flatten()
 }
 
+/// A Fusion 360 `.f3d` file's decoded neutral model, the whole design history included
+/// ([`cadmpeg_core::decode::DecodeDepth::Full`]), through the crates/cadmpeg route
+/// [`native_cad_to_step`] takes: the codec cadmpeg detects in the bytes, else the one the `.f3d`
+/// extension names. Panics inside cadmpeg become errors.
+pub(crate) fn f3d_neutral(bytes: &[u8], file: &str) -> Result<cadmpeg_ir::codec::DecodeResult, String> {
+    let name = std::path::Path::new(file).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| file.to_string());
+    solidcraft_kernel::guard("cadmpeg f3d history", || convert::f3d_history(&name, bytes).map_err(solidcraft_kernel::KernelError::Invalid)).map_err(
+        |e| match e {
+            solidcraft_kernel::KernelError::Invalid(m) => m,
+            e => e.to_string(),
+        },
+    )
+}
+
+mod constraints;
+pub(crate) use constraints::{Ctx, KEPT, Locus, Role, admit, locus};
 mod design;
 pub use design::NativeDesign;
 
@@ -692,6 +709,18 @@ pub use convert::step_route::native_cad_to_step;
 
 mod convert {
     pub(super) mod step_route;
+
+    use cadmpeg_ir::codec::DecodeResult;
+
+    /// The Fusion 360 codec, the only one a `.f3d` history is read from.
+    const F3D: [&str; 1] = ["f3d"];
+
+    /// The neutral model of a Fusion 360 file (`name`), the design history included: the codec the
+    /// contents name, else the `.f3d` the extension names.
+    pub(super) fn f3d_history(name: &str, bytes: &[u8]) -> Result<DecodeResult, String> {
+        let (_, decoded) = solidcraft_cadmpeg::staged::decode(name, &super::extension(name), bytes, &F3D, super::cadmpeg_limit())?;
+        Ok(decoded)
+    }
 
     /// The design history of a FreeCAD file (`name`), as `crates/cadmpeg` reads it, whether or not
     /// the file's bodies read.

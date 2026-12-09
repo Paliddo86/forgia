@@ -2,3 +2,6 @@
 # one a line: `<manifest path> -> <cadmpeg crate>  <reason, naming the issue that removes it>`. `cargo xtask layers`
 # (xtask/src/layers.rs, cadmpeg_check) fails on a use this list does not name, and on a listed use that is gone:
 # remove its line in the same pull request. Never add a line: call crates/cadmpeg's API in SolidCraft's own types.
+crates/io/Cargo.toml -> cadmpeg-core  # Fusion 360 import (src/f3d) decodes at full depth; removed when f3d reads through crates/cadmpeg
+crates/io/Cargo.toml -> cadmpeg-ir  # Fusion 360 import (src/f3d) reads cadmpeg's IR and its codec result; removed when f3d reads through crates/cadmpeg
+crates/io/Cargo.toml -> cadmpeg-registry  # Fusion 360 import (src/f3d) stages the `f3d` codec; removed when f3d reads through crates/cadmpeg

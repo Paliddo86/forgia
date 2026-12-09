@@ -718,3 +718,76 @@ fn iges_round_trip_preserves_a_translated_y_axis_cylinder() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `bindings` answers what a Fusion 360 file's history leaves open: the commands refuse it on a
+/// file with no such history, and with `history: solids`, before the file is read — so a bound
+/// answer can never be silently ignored, and a `history: solids` import is never mistaken for
+/// the rebuilt one.
+#[test]
+fn bindings_are_refused_off_a_rebuilt_f3d_history() {
+    let (dir, block) = file("f3d-bindings", "block.FCStd", BLOCK_FCSTD);
+    let answers = json!({"texts": [{"sketch": "Sketch 1", "text": "t1", "profile": ["c1"]}]});
+    let part = dir.join("part.f3d").to_string_lossy().to_string();
+    for command in ["doc.open", "file.insert_step"] {
+        for (path, history, bindings, said) in [
+            (block.clone(), "features", answers.clone(), "`bindings` applies to a Fusion 360 `.f3d` file only"),
+            (part.clone(), "solids", answers.clone(), "`bindings` needs `history: \"features\"`"),
+            (part.clone(), "features", json!(5), "`bindings` must be an object"),
+        ] {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"length": 5, "width": 5, "height": 5}));
+            let before = s.doc.clone();
+            let error = s
+                .execute(command, &json!({"path": path, "history": history, "bindings": bindings}))
+                .expect_err(&format!("{command} should refuse this `bindings`"))
+                .to_string();
+            assert!(error.contains(said), "{command}, {path}: {error}");
+            assert!(std::sync::Arc::ptr_eq(&s.doc, &before), "{command}: the design changed");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A real `.f3d` named by `SOLIDCRAFT_F3D` opened through the command: `hole-plain-d6-blind.f3d`
+/// opens as its own history (7813.365 mm³), and `text-small-cut.f3d` states the one text whose
+/// profile the file never names — a question in `needs` — and opens as its history (8974.231 mm³)
+/// once that answer is handed back as `bindings`. A file of another shape is one this test says
+/// nothing about.
+///
+/// The two opens of one file also hold the import cache: the answers are part of the key, so the
+/// unbounded import is not reused for the bounded one.
+#[test]
+#[ignore = "reads the .f3d named by SOLIDCRAFT_F3D, which is not in the repository"]
+fn f3d_opens_with_its_history_and_answers_the_text_it_leaves_open() {
+    let Ok(path) = std::env::var("SOLIDCRAFT_F3D") else { return };
+    let mut s = Session::default();
+    let r = run(&mut s, "doc.open", json!({"path": path}));
+    println!("{path}: {r}");
+    let questions = r.get("needs").and_then(Value::as_array).cloned().unwrap_or_default();
+    if let [question] = questions.as_slice() {
+        assert!(r.get("history").is_none(), "the history stopped on its question: {r}");
+        assert_eq!(question["kind"], "text_profile", "{r}");
+        let bindings = json!({"texts": [{
+            "sketch": question["sketch"],
+            "text": question["text"]["id"],
+            "profile": question["profiles"][0]["curves"],
+        }]});
+        let mut d = Session::default();
+        let r = run(&mut d, "doc.open", json!({"path": path, "bindings": bindings}));
+        println!("answered: {r}");
+        assert_eq!(r["history"], "features", "{r}");
+        assert!(r.get("needs").is_none(), "an answered text is not asked again: {r}");
+        assert_eq!(body_names(&d).len(), 1, "{r}");
+        let v = volume(&mut d);
+        assert!((v - 8974.231).abs() <= 8974.231 * 1e-5, "{v} mm³: {r}");
+        return;
+    }
+    let v = volume(&mut s);
+    if (v - 7813.365).abs() > 7813.365 * 1e-5 {
+        println!("{path} is neither hole-plain-d6-blind.f3d (7813.365 mm³) nor text-small-cut.f3d (8974.231 mm³): {v} mm³");
+        return;
+    }
+    assert_eq!(r["history"], "features", "{r}");
+    assert!(r.get("needs").is_none(), "{r}");
+    assert_eq!(body_names(&s).len(), 1, "{r}");
+}

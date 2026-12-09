@@ -2609,6 +2609,7 @@ fn land_now(app: &mut SolveApp, mut running: Running) {
                         crate::open_meshing::keep_camera(app);
                     }
                     crate::frame_watch::step(app, "start meshing and frame");
+                    crate::f3d_bindings::offer(app, &request.path, &made.result);
                     // A caller that said which way is up has been answered: no offer to stand the part up.
                     if (request.kind == Kind::Open || request.insert()) && !request.options.contains_key("up") {
                         crate::stand_up::offer(app, &request.path, &running.before, Some(&made.result));

@@ -1272,6 +1272,7 @@ Original SolidCraft drawings, Open for owner review; no runtime assignments.
 | crates/mcp/src/server.rs, crates/mcp/src/backend.rs (JSON-RPC framing, MCP lifecycle, control-port bridge) | CADCraft `crates/mcp/src/{server,backend}.rs` | MIT OR Apache-2.0 |
 | crates/mcp/src/tools.rs (tool schema helpers and argument checking) | CADCraft `crates/mcp/src/tools.rs`, GridCraft `crates/mcp/src/tools.rs` | MIT OR Apache-2.0 |
 | crates/io/src/threemf.rs (bounded zip part reading and writing) | GridCraft `crates/xlsx/src/package.rs` | MIT OR Apache-2.0 |
+| crates/io/src/f3d/ (Fusion 360 ASM body blobs, the neutral B-rep, their conversion, and the design stream's body visibility) | MitCad `core/asm/src/asm/{mod,token,file,geom,history}.rs`, `core/asm/src/{brep,ids,convert,testdata,history_states}.rs`, `core/f3d-file/src/container.rs`, `core/f3d-decode/src/{stream,classes,writer}.rs`, `core/f3d-design/src/appearance.rs` (https://github.com/mitcad/Mitcad) | MIT |
 | crates/ui-egui/src/titlebar.rs (title bar drag, caption buttons, resize zones, their tests) and the window setup in apps/solidcraft/src/main.rs | VectorCraft `crates/ui-egui/src/titlebar.rs`, `apps/vectorcraft/src/main.rs` | MIT OR Apache-2.0 |
 | apps/solidcraft/src/open_documents.rs (macOS: files opened from Finder and the Dock, its test) | VectorCraft `apps/vectorcraft/src/open_documents.rs` (https://github.com/storytold/vectorcraft) | MIT OR Apache-2.0 |
 | vendor/occt-capi/build.rs, vendor/occt-capi/capi/{CMakeLists.txt,build.cmake}, vendor/occt-capi/capi/src/{internal.hpp,base.cpp} (the Open CASCADE C ABI module and its build, for the opt-in `backend-occt` experiment) | text-to-cad-rs `crates/occt-capi-sys` | MIT OR Apache-2.0 (Open CASCADE itself, downloaded at build time and not in this repository: LGPL-2.1-only WITH OCCT-exception-1.0) |
@@ -1309,16 +1310,23 @@ crates/engine/src/tests/gltf_import.rs); no third-party models are committed.
 Linked as a crate; no code from it is copied into SolidCraft. Its licence text and NOTICE go
 into THIRD-PARTY-LICENSES.txt when `main` regenerates it.
 
-## FreeCAD, Rhino and OpenUSD library
+## FreeCAD, Rhino, OpenUSD and Fusion 360 library
 
-FreeCAD `.FCStd` files are read, Rhino `.3dm` files are read and written, OpenUSD files read and written, and STEP and IGES
-files read and written when that is asked for, with
+FreeCAD `.FCStd` files are read, Rhino `.3dm` files are read and written, OpenUSD files read and written, STEP and IGES
+files read and written when that is asked for, and Autodesk Fusion `.f3d` / `.f3z` archives are read, with
 [cadmpeg](https://github.com/cadmpeg/cadmpeg) 0.6.12 (Apache-2.0), linked as the crates `cadmpeg-core`,
-`cadmpeg-ir`, `cadmpeg-registry`, `cadmpeg-container`, `cadmpeg-codec-freecad`, `cadmpeg-codec-iges`,
-`cadmpeg-codec-rhino`, `cadmpeg-codec-step`, `cadmpeg-codec-usd` and `cadmpeg-tessellate`
-in native and browser builds (`crates/io/src/native_cad.rs`). Only those open-format codecs are built: no
-default features, so cadmpeg's codecs for commercial CAD formats and its ShapeManager/ACIS
-codec are not compiled in. Its licence text is in THIRD-PARTY-LICENSES.txt; no code from it is
+`cadmpeg-ir`, `cadmpeg-registry`, `cadmpeg-container`, `cadmpeg-asm`, `cadmpeg-protein`, `cadmpeg-measure`,
+`cadmpeg-tessellate`, `cadmpeg-codec-freecad`, `cadmpeg-codec-iges`, `cadmpeg-codec-rhino`, `cadmpeg-codec-step`,
+`cadmpeg-codec-usd` and `cadmpeg-codec-f3d` in native and browser builds (`crates/io/src/native_cad.rs`). Only the
+codecs we read are built: no default features, so cadmpeg's ShapeManager/ACIS codec and its codecs for sldprt,
+inventor, catia, creo and nx are not compiled in. Its licence text is in THIRD-PARTY-LICENSES.txt; no code from it is
+copied into SolidCraft.
+
+The Zstandard-compressed entries some `.f3d` files carry (zip compression method 93, which
+`zip` cannot decode without linking the C `zstd-sys`) are decoded with
+[ruzstd](https://github.com/KillingSpark/zstd-rs) 0.9.1 (MIT, `no_std`, pure Rust, native and
+browser builds) named directly by `crates/io` (`crates/io/src/safe_zip.rs`); it was already in
+the tree through cadmpeg. Its licence text is in THIRD-PARTY-LICENSES.txt; no code from it is
 copied into SolidCraft.
 
 ## Recovered contributions

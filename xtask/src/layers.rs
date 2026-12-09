@@ -851,9 +851,19 @@ fn normalize_rel(path: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// Which tables [`manifest_dep_entries`] reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DepTables {
+    /// Every dependency table and `[patch]`/`[replace]`: a patch entry's `path` joins the build, so solidcore's
+    /// standalone rule counts it.
+    All,
+    /// The dependency tables alone, no `[patch]`/`[replace]` ([`cadmpeg_check`] explains why).
+    WithoutPatches,
+}
+
 /// The dependency entries of a manifest: (table description, key, spec) for every dependency table (workspace,
-/// target-specific, dev, build and the old spellings) and for `[patch]`/`[replace]`.
-fn manifest_dep_entries(doc: &toml::Table) -> Vec<(String, String, toml::Value)> {
+/// target-specific, dev, build and the old spellings) and, with [`DepTables::All`], for `[patch]`/`[replace]`.
+fn manifest_dep_entries(doc: &toml::Table, tables: DepTables) -> Vec<(String, String, toml::Value)> {
     const KINDS: [&str; 5] = ["dependencies", "dev-dependencies", "build-dependencies", "dev_dependencies", "build_dependencies"];
     let mut out = Vec::new();
     let mut add = |what: String, t: Option<&toml::Value>| {
@@ -870,10 +880,12 @@ fn manifest_dep_entries(doc: &toml::Table) -> Vec<(String, String, toml::Value)>
             add(format!("[target.{cfg}.{kind}]"), t.get(kind));
         }
     }
-    for (source, t) in doc.get("patch").and_then(toml::Value::as_table).into_iter().flatten() {
-        add(format!("[patch.{source}]"), Some(t));
+    if tables == DepTables::All {
+        for (source, t) in doc.get("patch").and_then(toml::Value::as_table).into_iter().flatten() {
+            add(format!("[patch.{source}]"), Some(t));
+        }
+        add("[replace]".into(), doc.get("replace"));
     }
-    add("[replace]".into(), doc.get("replace"));
     out
 }
 
@@ -891,7 +903,7 @@ pub fn standalone_check(manifests: &[(String, String)]) -> Vec<String> {
             }
         };
         let dir: Vec<String> = file.rsplit_once('/').map(|(d, _)| d).and_then(normalize_rel).unwrap_or_default();
-        for (what, key, spec) in manifest_dep_entries(&doc) {
+        for (what, key, spec) in manifest_dep_entries(&doc, DepTables::All) {
             let real = spec.get("package").and_then(toml::Value::as_str).unwrap_or(&key);
             if real.starts_with("solidcraft-") || key.starts_with("solidcraft-") {
                 errors.push(format!("{file}: {what} dependency `{key}` is a SolidCraft crate; {STANDALONE_RULE}"));
@@ -960,10 +972,22 @@ fn is_cadmpeg_name(name: &str) -> bool {
     name == "cadmpeg" || name.starts_with("cadmpeg-")
 }
 
+/// Whether a repo-relative manifest path is a copy kept under `vendor/`, by path component (never a substring:
+/// `crates/vendor-x` is ours).
+fn is_vendored(file: &str) -> bool {
+    file.split('/').next() == Some("vendor")
+}
+
 /// The cadmpeg rule: only [`CADMPEG_HOMES`] depend on a cadmpeg crate. Every other manifest's dependency (any
-/// table: workspace, target, dev, build, `[patch]`; also behind `package = ...`) must be named in `allow` (lines
+/// table: workspace, target, dev, build; also behind `package = ...`) must be named in `allow` (lines
 /// `manifest-path -> cadmpeg-crate  reason`; `#` comments). The list only shrinks: a listed use that is gone is an
 /// error too. `manifests` are (repo-relative path, text). Returns the messages, sorted.
+///
+/// Two kinds of manifest entry are not a dependency of our code: the copies kept under `vendor/`, which the
+/// workspace excludes (`exclude = ["solidcore", "vendor"]`) and which keep their own dependencies, and
+/// `[patch.crates-io]` entries, which redirect a package asked for by version rather than name one of ours.
+///
+/// [`is_vendored`] checks the first by path component.
 pub fn cadmpeg_check(manifests: &[(String, String)], allow: &str) -> Vec<String> {
     let mut errors = Vec::new();
     let mut listed: Vec<(String, String)> = Vec::new();
@@ -986,11 +1010,11 @@ pub fn cadmpeg_check(manifests: &[(String, String)], allow: &str) -> Vec<String>
     }
     let mut used: Vec<(String, String)> = Vec::new();
     for (file, text) in manifests {
-        if CADMPEG_HOMES.contains(&file.as_str()) {
+        if CADMPEG_HOMES.contains(&file.as_str()) || is_vendored(file) {
             continue;
         }
         let Ok(doc) = text.parse::<toml::Table>() else { continue };
-        for (_, key, spec) in manifest_dep_entries(&doc) {
+        for (_, key, spec) in manifest_dep_entries(&doc, DepTables::WithoutPatches) {
             let real = spec.get("package").and_then(toml::Value::as_str).unwrap_or(&key).to_owned();
             if !is_cadmpeg_name(&real) {
                 continue;
@@ -1611,6 +1635,31 @@ mod tests {
         for home in CADMPEG_HOMES {
             assert!(cadmpeg_check(&[((*home).into(), "[dependencies]\ncadmpeg-ir = \"0.6\"\n".into())], "").is_empty());
         }
+    }
+
+    #[test]
+    fn cadmpeg_vendor_copy_and_patch_entry_are_not_dependencies() {
+        // What the vendored codec looks like in this tree: its own manifest depending on cadmpeg crates, and the
+        // workspace's `[patch.crates-io]` entry pointing at it.
+        let vendor = vec![
+            (
+                "vendor/cadmpeg/cadmpeg-codec-f3d/Cargo.toml".to_owned(),
+                "[dependencies.cadmpeg-ir]\nversion = \"0.6\"\n[dev-dependencies]\ncadmpeg-measure = \"0.6\"\n".to_owned(),
+            ),
+            ("Cargo.toml".to_owned(), "[patch.crates-io]\ncadmpeg-codec-f3d = { path = \"vendor/cadmpeg/cadmpeg-codec-f3d\" }\n".to_owned()),
+        ];
+        let e = cadmpeg_check(&vendor, "");
+        assert!(e.is_empty(), "{e:?}");
+        // A crate of an app directory named after `vendor` is still ours.
+        let named = ("crates/vendor-tools/Cargo.toml".to_owned(), "[dependencies]\ncadmpeg-core = \"0.6\"\n".to_owned());
+        assert_eq!(cadmpeg_check(&[named], "").len(), 1);
+        // The rule for our own code does not weaken: an app crate reaching a cadmpeg crate fails with the vendor
+        // copy and the patch entry in place.
+        let mut manifests = vendor;
+        manifests.push(("crates/io/Cargo.toml".to_owned(), "[dependencies]\ncadmpeg-ir = { workspace = true }\n".to_owned()));
+        let e = cadmpeg_check(&manifests, "");
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].contains("crates/io/Cargo.toml") && e[0].contains("`cadmpeg-ir`"), "{e:?}");
     }
 
     #[test]

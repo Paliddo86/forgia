@@ -25,7 +25,9 @@ Work: ROADMAP.md, CONTRIBUTING.md ("Where help is wanted most"), `help wanted`, 
 - UX defaults change only after a maintainer talk (legacy value, tool options, `Changes a default:`); "fixes" check settings: `.agents/skills/solidcraft-repro-first/SKILL.md`.
 - Regression tests in existing area files, never per-bug files (#3226).
 - Check open PRs, claim by draft (lowest number wins), one topic, English, newcomer-readable title, own screenshots for visible UI/model changes: `.agents/skills/solidcraft-contributing/SKILL.md`.
+- Here cargo runs with `-j2`: 4 cores, 16 GB, a full-parallel build runs out of memory.
 - Before pushing: `cargo xtask ci`, which runs what your change needs. `cargo xtask skills` checks router and both skill folders.
+- Verify with the cheapest test that proves the claim, never a full build: `cargo check -j2 -p <smallest crate>` first, `cargo build`/`cargo xtask ci` only when asked or before pushing.
 
 ## Skills: read the one for your task
 Dev: `.agents/skills/` (`.claude/skills` symlink; Windows: Developer Mode, `git config core.symlinks true`). MCP: `skills/`.
@@ -51,6 +53,7 @@ Dev: `.agents/skills/` (`.claude/skills` symlink; Windows: Developer Mode, `git 
 | `.agents/skills/solidcraft-file-formats/SKILL.md` | design saving, import, export |
 | `.agents/skills/solidcraft-preferences/SKILL.md` | a changed default, a new option |
 | `.agents/skills/solidcraft-tests/SKILL.md` | writing or running tests |
+| `forgia-fastest-verification` (project skill) | verifying a merge or a refactor without long builds |
 | `.agents/skills/solidcraft-performance/SKILL.md` | slow work, the window thread, wasm |
 | `.agents/skills/solidcraft-packaging/SKILL.md` | releases, installers, packages |
 | `.agents/skills/solidcraft-agent-tools/SKILL.md` | running the app, MCP |

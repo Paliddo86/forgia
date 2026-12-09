@@ -190,6 +190,16 @@ gltf = { version = "1.4", default-features = false, features = ["names"] }
 # tree through x11rb).
 gethostname = "1"
 
+# FreeCAD, Rhino, OpenUSD, IGES and Fusion 360 import (Apache-2.0, pure Rust; native and browser
+# builds). Pinned: its IR and codec APIs change between minor versions. Only the codecs we read are
+# built: no default features, so cadmpeg's ShapeManager/ACIS codec and its codecs for sldprt,
+# inventor, catia, creo and nx are not compiled in. `step` is the writer we restate through;
+# `iges` writes IGES when "Export STEP and IGES with cadmpeg" is on (no IGES import route).
+# `f3d` is Fusion 360 import (crates/io's `f3d` module), which reads cadmpeg's IR directly.
+cadmpeg-core = "=0.6.12"
+cadmpeg-ir = "=0.6.12"
+cadmpeg-registry = { version = "=0.6.12", default-features = false, features = ["fcstd", "f3d", "iges", "rhino", "step", "usd"] }
+
 # fonts (sketch text outlines; MIT OR Apache-2.0, pure Rust)
 ttf-parser = { version = "0.25", default-features = false, features = ["std", "variable-fonts"] }
 
@@ -428,6 +438,9 @@ opt-level = 3
 
 # Vendored crates with SolidCraft fixes (see vendor/README.md and ATTRIBUTION.md).
 [patch.crates-io]
+# cadmpeg-codec-f3d 0.6.12, vendored so SolidCraft can carry its own changes (vendor/README.md).
+cadmpeg-codec-f3d = { path = "vendor/cadmpeg/cadmpeg-codec-f3d" }
+
 # egui 0.37.0, vendored with `git subtree` so SolidCraft can carry its own changes (vendor/README.md).
 # egui-wgpu keeps OpenGL pipelines, resolve textures and CAD callbacks at the same safe sample count.
 ecolor = { path = "vendor/egui/crates/ecolor" }
