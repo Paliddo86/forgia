@@ -31,7 +31,7 @@ Cargo.toml"). It is never read from a tag, and a tag alone starts no release.
 
 | Forgia | Based on | Note |
 |---|---|---|
-| `1.0.0` | SolidCraft `0.58.3` | First Forgia release, in preparation. `feat/f3d-import` was written against `0.54.0` and adapted to `0.58.3` |
+| `1.0.0` | SolidCraft `0.58.3` | First Forgia release. `feat/f3d-import` was written against `0.54.0` and merged into the `0.58.3` tree |
 
 Add one row per release, in order. Read the base off the upstream commit the branch sits on, not
 off a tag: `git show <upstream-commit>:Cargo.toml` and `[workspace.package] version` in it. A nearby

@@ -6,12 +6,12 @@ members = ["crates/*", "crates/kernel/services", "apps/*", "xtask"]
 exclude = ["solidcore", "vendor"]
 
 [workspace.package]
-version = "0.58.3"
+version = "1.0.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
 authors = ["Forgia contributors"]
-repository = "https://github.com/Paliddo86/solidcraft"
+repository = "https://github.com/Paliddo86/forgia"
 
 [workspace.dependencies]
 robust = "1.2"
