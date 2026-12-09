@@ -456,9 +456,7 @@ impl InstallKind {
         match self {
             InstallKind::Flatpak(id) => Some(format!("flatpak update {id}")),
             InstallKind::Snap { store: true } => Some("sudo snap refresh forgia".into()),
-            InstallKind::Snap { store: false } => {
-                Some(format!("sudo snap install --dangerous ./{}", asset.unwrap_or("forgia-linux-x86_64.snap")))
-            }
+            InstallKind::Snap { store: false } => Some(format!("sudo snap install --dangerous ./{}", asset.unwrap_or("forgia-linux-x86_64.snap"))),
             InstallKind::Deb => Some(format!("sudo apt install ./{}", asset.unwrap_or("forgia-linux-x86_64.deb"))),
             InstallKind::Rpm => Some(format!("sudo dnf install ./{}", asset.unwrap_or("forgia-linux-x86_64.rpm"))),
             _ => None,

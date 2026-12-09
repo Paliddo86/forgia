@@ -1226,8 +1226,7 @@ mod tests {
         assert_eq!(wsl("/home/u/designs"), "/home/u/designs");
         assert_eq!(wsl(r"\\server\share\x"), r"\\server\share\x");
 
-        let b =
-            McpBridge { cli: r"C:\Program Files\SolidCraft\forgia-cli.exe".into(), port: 41234, allow_paths: vec![r"D:\Projects\CAD".into()] };
+        let b = McpBridge { cli: r"C:\Program Files\SolidCraft\forgia-cli.exe".into(), port: 41234, allow_paths: vec![r"D:\Projects\CAD".into()] };
         let p = session_new_params(&wsl_path(std::path::Path::new(r"C:\Users\u\work")), Some(&b.in_wsl()), &json!({}), SYSTEM_NOTE, true);
         assert_eq!(p["cwd"], "/mnt/c/Users/u/work");
         assert_eq!(p["mcpServers"][0]["command"], "/mnt/c/Program Files/SolidCraft/forgia-cli.exe");

@@ -160,8 +160,7 @@ fn wait_for_listening_addr(stderr_path: &Path, child: &mut ChildGuard) -> Socket
 #[test]
 fn cli_mcp_http_rejects_non_loopback_address() {
     for addr in ["0.0.0.0:8765", "192.168.1.5:8765", "[::]:8765"] {
-        let out =
-            Command::new(env!("CARGO_BIN_EXE_forgia-cli")).args(["mcp", "--headless", "--http", addr]).stdin(Stdio::null()).output().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_forgia-cli")).args(["mcp", "--headless", "--http", addr]).stdin(Stdio::null()).output().unwrap();
         assert!(!out.status.success(), "{addr} should be refused");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("loopback"), "{addr}: {stderr}");

@@ -109,10 +109,7 @@ mod tests {
     #[test]
     fn a_missing_adapter_is_explained_with_the_apps_variable() {
         let e = explain(&GpuError::NoAdapter("hardware"));
-        assert!(
-            e.starts_with(&GpuError::NoAdapter("hardware").to_string()) && e.contains("SOLIDCRAFT_GPU") && e.contains("forgia-cli gpu"),
-            "{e}"
-        );
+        assert!(e.starts_with(&GpuError::NoAdapter("hardware").to_string()) && e.contains("SOLIDCRAFT_GPU") && e.contains("forgia-cli gpu"), "{e}");
         assert_eq!(explain(&GpuError::DeviceLost), GpuError::DeviceLost.to_string());
     }
 

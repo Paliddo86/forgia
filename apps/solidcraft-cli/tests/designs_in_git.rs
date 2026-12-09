@@ -119,13 +119,8 @@ fn textconv_takes_one_file_whatever_its_name() {
 #[test]
 fn a_closed_pipe_does_not_stop_textconv() {
     let design = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/action_matrix/designs/pi-case-0.8.sc");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_forgia-cli"))
-        .arg("textconv")
-        .arg(&design)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child =
+        Command::new(env!("CARGO_BIN_EXE_forgia-cli")).arg("textconv").arg(&design).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     drop(child.stdout.take());
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success() && output.stderr.is_empty(), "{}", says(&output));
