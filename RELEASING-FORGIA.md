@@ -26,6 +26,11 @@ upstream's [docs/releasing.md](docs/releasing.md).
    (`.github/workflows/release.yml`, line 37: `branches: [release]`):
    `git push origin forgia:release`.
 
+   A release starts only when you ask: that push, or a manual dispatch
+   (`gh workflow run release.yml --ref forgia`). There is no schedule in this fork, so no nightly
+   build runs and no release appears on its own. If a `Release` run shows up with no push from you,
+   check it: `.github/workflows/release.yml` must not carry an `on.schedule` block.
+
 7. **Verify the draft.**
    - The tag is `v1.0.0` and the version is `1.0.0`.
    - Rename the title to `Forgia v1.0.0`; the pipeline writes `SolidCraft v1.0.0`.

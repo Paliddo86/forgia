@@ -30,9 +30,9 @@
 name: Release
 
 on:
-  schedule:
-    - cron: '0 0 * * *'
-      timezone: America/New_York
+  # A release starts only when the owner asks for it: a push to `release`, or a manual dispatch.
+  # There is no schedule: the fork is not tied to upstream's midnight nightly, and a nightly would
+  # publish a pre-release that the in-app update check refuses (docs/fork-versioning.md).
   push:
     branches: [release]
   workflow_dispatch:
