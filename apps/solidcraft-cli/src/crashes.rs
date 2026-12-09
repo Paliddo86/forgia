@@ -1,4 +1,4 @@
-//! `solidcraft-cli crashes`: the crash reports the desktop app wrote on this computer
+//! `forgia-cli crashes`: the crash reports the desktop app wrote on this computer
 //! (docs/crash-reports.md): list them, show one, replay one, delete them.
 
 use std::sync::Mutex;

@@ -7,11 +7,11 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>SolidCraft Thumbnail</string>
+  <string>Forgia Thumbnail</string>
   <key>CFBundleName</key>
-  <string>SolidCraft Thumbnail</string>
+  <string>Forgia Thumbnail</string>
   <key>CFBundleExecutable</key>
-  <string>solidcraft-thumbnail-extension</string>
+  <string>forgia-thumbnail-extension</string>
   <key>CFBundleIdentifier</key>
   <string>io.github.paliddo86.forgia.thumbnail</string>
   <key>CFBundleInfoDictionaryVersion</key>

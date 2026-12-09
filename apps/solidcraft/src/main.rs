@@ -1,6 +1,6 @@
 //! SolidCraft desktop app.
 //!
-//! Usage: `solidcraft [--control <port>] [--sample] [--crash-log] [--safe-mode] [--read-only] [design.sc | part.step]`
+//! Usage: `forgia [--control <port>] [--sample] [--crash-log] [--safe-mode] [--read-only] [design.sc | part.step]`
 //!
 //! `--safe-mode` (or `SOLIDCRAFT_SAFE_MODE=1`) starts with default settings, no recovery offer and
 //! the software renderer; see `startup` and docs/book/src/guide/troubleshooting.md.
@@ -542,7 +542,7 @@ impl eframe::App for App {
             ctx.request_repaint();
             if self.frames == 2 {
                 mark("start page up (first app frame presented)");
-                // A DMG install has no installer step: put solidcraft-cli on PATH, quietly.
+                // A DMG install has no installer step: put forgia-cli on PATH, quietly.
                 #[cfg(target_os = "macos")]
                 std::thread::spawn(solidcraft_ui_egui::cli_link::install_on_launch);
                 // Automation runs (a control port was asked for) leave the user's AI apps alone.
@@ -1394,7 +1394,7 @@ fn workshop_get(url: &str) -> Result<solidcraft_ui_egui::workshop::Signed, Strin
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(30)))
         .timeout_connect(Some(Duration::from_secs(10)))
-        .user_agent("SolidCraft")
+        .user_agent("Forgia")
         .max_redirects(0)
         .build()
         .into();
@@ -1423,7 +1423,7 @@ fn agent_http_response(r: &solidcraft_ui_egui::agent_chat::backend::HttpRequest)
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(r.timeout_s.clamp(1, 3600))))
         .timeout_connect(Some(Duration::from_secs(10)))
-        .user_agent("SolidCraft")
+        .user_agent("Forgia")
         .max_redirects(0)
         .build()
         .into();
@@ -1852,13 +1852,13 @@ fn main() -> eframe::Result {
     // crates, so a new commit rebuilds only the programs.
     solidcraft_engine::io::set_source_commit(solidcraft_cli::COMMIT);
     solidcraft_ui_egui::help::set_build(solidcraft_cli::SHORT_COMMIT, solidcraft_cli::BUILD_DATE);
-    // `solidcraft --gpu-probe <api>`: the graphics start-up test's child (`gpu_probe`). It runs
+    // `forgia --gpu-probe <api>`: the graphics start-up test's child (`gpu_probe`). It runs
     // before anything else: no window, no crash handler, nothing written.
     if std::env::args_os().nth(1).is_some_and(|a| a == gpu_probe::ARG) {
         let rest: Vec<String> = std::env::args_os().skip(2).map(|a| a.to_string_lossy().into_owned()).collect();
         gpu_probe::child(&rest, |backend| wgpu_options(false, backend));
     }
-    // One engine binary serves the window and the CLI: each package's `solidcraft-cli` starts this
+    // One engine binary serves the window and the CLI: each package's `forgia-cli` starts this
     // program with `--cli` (packaging/*/package.*). The CLI never enters the watchdog: it has no
     // window to lose and no design to restore. On Windows it loads none of the window's libraries
     // (they are delay-loaded, build.rs), so it also runs on Server Core.
@@ -1967,7 +1967,7 @@ fn main() -> eframe::Result {
                 per_run = true;
             }
             "--version" | "-V" => {
-                println!("solidcraft {}", env!("CARGO_PKG_VERSION"));
+                println!("forgia {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
             "--crash-log" => {
@@ -1977,7 +1977,7 @@ fn main() -> eframe::Result {
                         for r in solidcraft_engine::crash::list(&dir).iter().take(5) {
                             println!("  {}  {}  {}", r.id, r.kind, r.message);
                         }
-                        println!("more: solidcraft-cli crashes");
+                        println!("more: forgia-cli crashes");
                     }
                     None => println!("no crash folder on this system"),
                 }
@@ -1985,7 +1985,7 @@ fn main() -> eframe::Result {
             }
             "--help" | "-h" => {
                 println!(
-                    "usage: solidcraft [--control PORT] [--sample] [--theme-file THEME.json] [--crash-log] [--safe-mode] [--new-instance] [--read-only] [--max-file-size SIZE] [--view model|sketch|sheet|render|animation] [--open-url solidcraft://workshop/...] [design.sc | part.step]"
+                    "usage: forgia [--control PORT] [--sample] [--theme-file THEME.json] [--crash-log] [--safe-mode] [--new-instance] [--read-only] [--max-file-size SIZE] [--view model|sketch|sheet|render|animation] [--open-url solidcraft://workshop/...] [design.sc | part.step]"
                 );
                 return Ok(());
             }
@@ -2057,7 +2057,7 @@ fn main() -> eframe::Result {
             log::warn!("policy: LogFolder {} can't be written; the log stays in the data folder", folder.display());
         }
     }
-    log::info!("SolidCraft {} ({}) started", solidcraft_ui_egui::help::VERSION, solidcraft_ui_egui::help::commit());
+    log::info!("Forgia {} ({}) started", solidcraft_ui_egui::help::VERSION, solidcraft_ui_egui::help::commit());
     // `--max-file-size 2GB`: the largest files this run reads, over Preferences, never saved (#4086).
     if let Some(value) = max_file_size {
         let applied = startup::max_file_size(value.as_deref()).and_then(|bytes| solidcraft_engine::io::limits::set_override(Some(bytes)));

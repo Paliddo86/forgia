@@ -5,13 +5,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-default-run = "solidcraft-web"
+default-run = "forgia-web"
 
 [lints]
 workspace = true
 
 [[bin]]
-name = "solidcraft-web"
+name = "forgia-web"
 path = "src/main.rs"
 
 [lib]

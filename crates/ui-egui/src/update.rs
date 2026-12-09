@@ -34,19 +34,24 @@ use solidcraft_theme::Tokens;
 /// update entries out (App Review guideline 2.4.5(vii)). Every other build leaves it false.
 pub const STORE_BUILD: bool = cfg!(feature = "mas");
 
-/// The repository releases come from.
-pub const REPO: &str = "tangency-labs/solidcraft";
+/// The repository releases come from: this fork's.
+pub const REPO: &str = "Paliddo86/forgia";
 /// The one request an update check makes.
-pub const LATEST_API: &str = "https://api.github.com/repos/tangency-labs/solidcraft/releases/latest";
+pub const LATEST_API: &str = "https://api.github.com/repos/Paliddo86/forgia/releases/latest";
 /// Where Download goes when no package fits this installation.
-pub const RELEASES_PAGE: &str = "https://github.com/tangency-labs/solidcraft/releases/latest";
-/// Release pages and assets must be on GitHub, under this repository. The repository moved to the
-/// `tangency-labs` organisation, so releases may still name either owner (older releases and the
-/// links GitHub redirects keep the old one).
-const RELEASE_PREFIXES: [&str; 2] = ["https://github.com/bherbruck/solidcraft/releases/", "https://github.com/tangency-labs/solidcraft/releases/"];
+pub const RELEASES_PAGE: &str = "https://github.com/Paliddo86/forgia/releases/latest";
+/// Release pages and assets must be on GitHub, under this fork or upstream. Forgia releases come
+/// from `Paliddo86/forgia`; upstream's own releases are still accepted, under either of its owners
+/// (the repository moved to `tangency-labs`, and the links GitHub redirects keep the old one), so a
+/// build installed from a release of its own still updates.
+const RELEASE_PREFIXES: [&str; 3] = [
+    "https://github.com/Paliddo86/forgia/releases/",
+    "https://github.com/bherbruck/solidcraft/releases/",
+    "https://github.com/tangency-labs/solidcraft/releases/",
+];
 
-/// A release page or asset URL: github.com, one of the two owners, exactly `solidcraft`, then
-/// `/releases/` (the trailing slash rules out look-alike names such as `solidcraft-evil`).
+/// A release page or asset URL: github.com, one of the owners above, exactly its repository, then
+/// `/releases/` (the trailing slash rules out look-alike names such as `forgia-evil`).
 fn is_release_url(url: &str) -> bool {
     RELEASE_PREFIXES.iter().any(|p| url.starts_with(p))
 }
@@ -104,7 +109,7 @@ pub fn comparable(v: &semver::Version) -> semver::Version {
 /// candidate and nightly releases are all tagged `v<version>`), else, for a development build or
 /// a string that is not a version, the release history.
 pub fn release_notes_url(version: &str, release_build: bool) -> String {
-    const HISTORY: &str = "https://github.com/tangency-labs/solidcraft/releases";
+    const HISTORY: &str = "https://github.com/Paliddo86/forgia/releases";
     if release_build && parse_version(version).is_some() && version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')) {
         format!("{HISTORY}/tag/v{version}")
     } else {
@@ -166,9 +171,9 @@ pub enum InstallKind {
     WindowsMsiPerUser,
     /// The portable `.zip`, unpacked somewhere.
     WindowsPortable,
-    /// The lone `SolidCraft-<version>-windows-x64.exe`.
+    /// The lone `SolidCraft-<version>-windows-x64.exe` (upstream releases before 0.58).
     WindowsExe,
-    /// `SolidCraft.app`, at this path (the bundle).
+    /// `Forgia.app`, at this path (the bundle).
     MacApp(PathBuf),
     /// A release build in a place none of the above explains (FreeBSD, a copied binary).
     Other,
@@ -213,7 +218,7 @@ pub fn detect(p: &Probe) -> InstallKind {
             }
             if exe.starts_with("/usr") {
                 // nfpm installs both packages under /usr; dpkg keeps a file list per package.
-                if (p.exists)(Path::new("/var/lib/dpkg/info/solidcraft.list")) {
+                if (p.exists)(Path::new("/var/lib/dpkg/info/forgia.list")) {
                     return InstallKind::Deb;
                 }
                 if (p.exists)(Path::new("/var/lib/rpm")) || (p.exists)(Path::new("/usr/lib/sysimage/rpm")) {
@@ -236,7 +241,7 @@ pub fn detect(p: &Probe) -> InstallKind {
             if installed || under("ProgramFiles") || under("ProgramW6432") || under("ProgramFiles(x86)") {
                 return InstallKind::WindowsMsi;
             }
-            if exe.parent().is_some_and(|d| (p.exists)(&d.join("solidcraft-cli.exe"))) {
+            if exe.parent().is_some_and(|d| (p.exists)(&d.join("forgia-cli.exe"))) {
                 return InstallKind::WindowsPortable;
             }
             InstallKind::WindowsExe
@@ -246,10 +251,11 @@ pub fn detect(p: &Probe) -> InstallKind {
     }
 }
 
-/// The SolidCraft Snap is running: `SNAP` is set and `SNAP_NAME`, when set, is ours. SolidCraft
-/// started from a terminal inside another snap (a confined editor) sees that snap's variables.
+/// The Forgia Snap is running: `SNAP` is set and `SNAP_NAME`, when set, is ours — the snap's own
+/// name now, or upstream's `solidcraft` in an install from before the rename. A launch from a
+/// terminal inside another snap (a confined editor) sees that snap's variables.
 pub(crate) fn is_snap(env: &dyn Fn(&str) -> Option<String>) -> bool {
-    env("SNAP").is_some() && env("SNAP_NAME").is_none_or(|n| n.starts_with("solidcraft"))
+    env("SNAP").is_some() && env("SNAP_NAME").is_none_or(|n| n.starts_with("forgia") || n.starts_with("solidcraft"))
 }
 
 /// `path` is inside `dir` (Windows paths: case-insensitive).
@@ -449,19 +455,19 @@ impl InstallKind {
     pub fn update_command(&self, asset: Option<&str>) -> Option<String> {
         match self {
             InstallKind::Flatpak(id) => Some(format!("flatpak update {id}")),
-            InstallKind::Snap { store: true } => Some("sudo snap refresh solidcraft".into()),
+            InstallKind::Snap { store: true } => Some("sudo snap refresh forgia".into()),
             InstallKind::Snap { store: false } => {
-                Some(format!("sudo snap install --dangerous ./{}", asset.unwrap_or("solidcraft-linux-x86_64.snap")))
+                Some(format!("sudo snap install --dangerous ./{}", asset.unwrap_or("forgia-linux-x86_64.snap")))
             }
-            InstallKind::Deb => Some(format!("sudo apt install ./{}", asset.unwrap_or("solidcraft-linux-x86_64.deb"))),
-            InstallKind::Rpm => Some(format!("sudo dnf install ./{}", asset.unwrap_or("solidcraft-linux-x86_64.rpm"))),
+            InstallKind::Deb => Some(format!("sudo apt install ./{}", asset.unwrap_or("forgia-linux-x86_64.deb"))),
+            InstallKind::Rpm => Some(format!("sudo dnf install ./{}", asset.unwrap_or("forgia-linux-x86_64.rpm"))),
             _ => None,
         }
     }
 }
 
 /// The release asset that installs or replaces this installation, by its fixed name
-/// (docs/releasing.md: `solidcraft-windows-x64.msi`, `solidcraft-linux-x86_64.AppImage`, …), or
+/// (docs/releasing.md: `forgia-windows-x64.msi`, `forgia-linux-x86_64.AppImage`, …), or
 /// the versioned name for the packages without one. `arch` is `std::env::consts::ARCH`.
 pub fn asset_name(kind: &InstallKind, arch: &str, version: &str) -> Option<String> {
     let unix = match arch {
@@ -476,19 +482,19 @@ pub fn asset_name(kind: &InstallKind, arch: &str, version: &str) -> Option<Strin
     };
     let version = version.trim_start_matches('v');
     Some(match kind {
-        InstallKind::AppImage(_) => format!("solidcraft-linux-{}.AppImage", unix?),
-        InstallKind::Flatpak(_) => format!("solidcraft-linux-{}.flatpak", unix?),
-        InstallKind::Snap { .. } => format!("solidcraft-linux-{}.snap", unix?),
-        InstallKind::Deb => format!("solidcraft-linux-{}.deb", unix?),
-        InstallKind::Rpm => format!("solidcraft-linux-{}.rpm", unix?),
-        InstallKind::LinuxTarball => format!("solidcraft-{version}-linux-{}.tar.gz", unix?),
-        InstallKind::WindowsMsi | InstallKind::WindowsMsiPerUser => format!("solidcraft-windows-{}.msi", windows?),
-        InstallKind::WindowsPortable => format!("solidcraft-windows-{}-portable.zip", windows?),
-        // The lone .exe updates from the portable zip: the same solidcraft.exe, compressed (the
+        InstallKind::AppImage(_) => format!("forgia-linux-{}.AppImage", unix?),
+        InstallKind::Flatpak(_) => format!("forgia-linux-{}.flatpak", unix?),
+        InstallKind::Snap { .. } => format!("forgia-linux-{}.snap", unix?),
+        InstallKind::Deb => format!("forgia-linux-{}.deb", unix?),
+        InstallKind::Rpm => format!("forgia-linux-{}.rpm", unix?),
+        InstallKind::LinuxTarball => format!("forgia-{version}-linux-{}.tar.gz", unix?),
+        InstallKind::WindowsMsi | InstallKind::WindowsMsiPerUser => format!("forgia-windows-{}.msi", windows?),
+        InstallKind::WindowsPortable => format!("forgia-windows-{}-portable.zip", windows?),
+        // The lone .exe updates from the portable zip: the same forgia.exe, compressed (the
         // raw x64 .exe is 2-3 times the download). Releases without the zip fall back to the .exe
         // (`Release::asset_for`).
-        InstallKind::WindowsExe => format!("solidcraft-windows-{}-portable.zip", windows?),
-        InstallKind::MacApp(_) => format!("solidcraft-macos-{}.dmg", unix?),
+        InstallKind::WindowsExe => format!("forgia-windows-{}-portable.zip", windows?),
+        InstallKind::MacApp(_) => format!("forgia-macos-{}.dmg", unix?),
         InstallKind::Dev | InstallKind::Web | InstallKind::Other => return None,
     })
 }
@@ -1059,7 +1065,7 @@ pub fn take_graphics_restart(app: &mut SolveApp) -> bool {
     std::mem::take(&mut app.updater.graphics_restart) && app.updater.launch.is_some()
 }
 
-/// For the host, as SolidCraft exits: the program to start (the new version, an installer).
+/// For the host, as Forgia exits: the program to start (the new version, an installer).
 pub fn take_launch(app: &mut SolveApp) -> Option<(PathBuf, Vec<String>)> {
     app.updater.launch.take()
 }
@@ -1286,7 +1292,7 @@ enum State {
     Downloading,
     /// The update is installed and waits for a restart.
     Restart,
-    /// An installer is waiting for SolidCraft to close.
+    /// An installer is waiting for Forgia to close.
     Started,
     /// A verified macOS disk image waits for Quit and update before Finder opens.
     ReadyDmg,

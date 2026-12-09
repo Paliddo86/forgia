@@ -1,6 +1,6 @@
-"""The ``solidcraft-cli`` of this package's own release, downloaded once and kept in the user cache.
+"""The ``forgia-cli`` of this package's own release, downloaded once and kept in the user cache.
 
-The package carries no binary. When neither ``$SOLIDCRAFT_CLI`` nor a recent enough ``solidcraft-cli``
+The package carries no binary. When neither ``$SOLIDCRAFT_CLI`` nor a recent enough ``forgia-cli``
 on ``PATH`` is there, the client fetches this platform's CLI archive from the GitHub release of its
 exact version, checks it against that release's ``SHA256SUMS.txt`` (a mismatch is refused and
 nothing is run), and keeps the binary under the user cache folder for the next run:
@@ -29,9 +29,9 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-REPO = "tangency-labs/solidcraft"
-EXE = "solidcraft-cli.exe" if os.name == "nt" else "solidcraft-cli"
-HINT = "install SolidCraft from solidcraft.io or set SOLIDCRAFT_CLI to the path of solidcraft-cli"
+REPO = "Paliddo86/forgia"
+EXE = "forgia-cli.exe" if os.name == "nt" else "forgia-cli"
+HINT = "install Forgia from https://github.com/Paliddo86/forgia/releases or set SOLIDCRAFT_CLI to the path of forgia-cli"
 
 
 class DownloadError(RuntimeError):
@@ -55,22 +55,22 @@ def disabled() -> bool:
 
 
 def asset_names(version: str) -> list[str]:
-    """This platform's archives holding ``solidcraft-cli`` in the release, best first: the CLI on its
+    """This platform's archives holding ``forgia-cli`` in the release, best first: the CLI on its
     own, then the whole package (releases before 0.52 have only that). Empty when there is none."""
     machine = platform.machine().lower()
     if sys.platform.startswith("linux"):
         if platform.libc_ver()[0] != "glibc":
             return []  # the released binary needs glibc (musl has none)
         arch = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(machine)
-        return [f"solidcraft-cli-{version}-linux-{arch}.tar.gz", f"solidcraft-{version}-linux-{arch}.tar.gz"] if arch else []
+        return [f"forgia-cli-{version}-linux-{arch}.tar.gz", f"forgia-{version}-linux-{arch}.tar.gz"] if arch else []
     if sys.platform == "darwin":
         arch = {"x86_64": "x86_64", "arm64": "aarch64"}.get(machine)
-        return [f"solidcraft-cli-{version}-macos-{arch}.zip"] if arch else []
+        return [f"forgia-cli-{version}-macos-{arch}.zip"] if arch else []
     if sys.platform == "win32":
         arch = {"win-amd64": "x64", "win32": "x86", "win-arm64": "arm64"}.get(sysconfig.get_platform())
-        return [f"solidcraft-cli-{version}-windows-{arch}.zip", f"solidcraft-{version}-windows-{arch}-portable.zip"] if arch else []
+        return [f"forgia-cli-{version}-windows-{arch}.zip", f"forgia-{version}-windows-{arch}-portable.zip"] if arch else []
     if sys.platform.startswith("freebsd") and machine in ("amd64", "x86_64"):
-        return [f"solidcraft-cli-{version}-freebsd-x86_64.tar.gz", f"solidcraft-{version}-freebsd-x86_64.tar.gz"]
+        return [f"forgia-cli-{version}-freebsd-x86_64.tar.gz", f"forgia-{version}-freebsd-x86_64.tar.gz"]
     return []
 
 
@@ -127,7 +127,7 @@ def _sha256(path: Path) -> str:
 
 
 def _extract(archive: Path, name: str, dest: Path) -> None:
-    """Copies the archive's one ``solidcraft-cli`` (any folder) to ``dest``, byte for byte."""
+    """Copies the archive's one ``forgia-cli`` (any folder) to ``dest``, byte for byte."""
     if name.endswith(".zip"):
         with zipfile.ZipFile(archive) as z:
             members = [m for m in z.infolist() if not m.is_dir() and m.filename.rsplit("/", 1)[-1] == EXE]
@@ -174,16 +174,16 @@ def download(version: str) -> str:
     """Downloads, checks and caches this platform's CLI of ``version``; returns its path."""
     names = asset_names(version)
     if not names:
-        raise DownloadError(f"the SolidCraft {version} release has no solidcraft-cli for this platform ({sys.platform} {platform.machine()})")
+        raise DownloadError(f"the Forgia {version} release has no forgia-cli for this platform ({sys.platform} {platform.machine()})")
     base = release_url(version)
     try:
         with _open(f"{base}/SHA256SUMS.txt") as r:
             sums = checksums(r.read().decode("utf-8", "replace"))
     except (urllib.error.URLError, OSError, ValueError) as e:
-        raise DownloadError(f"cannot download solidcraft-cli {version}: {base}/SHA256SUMS.txt: {getattr(e, 'reason', e)}") from e
+        raise DownloadError(f"cannot download forgia-cli {version}: {base}/SHA256SUMS.txt: {getattr(e, 'reason', e)}") from e
     name = next((n for n in names if n in sums), None)
     if name is None:
-        raise DownloadError(f"the SolidCraft {version} release lists none of {', '.join(names)} in SHA256SUMS.txt")
+        raise DownloadError(f"the Forgia {version} release lists none of {', '.join(names)} in SHA256SUMS.txt")
     expected = sums[name]
     folder = cache_dir(version)
     folder.mkdir(parents=True, exist_ok=True)
@@ -195,10 +195,10 @@ def download(version: str) -> str:
                 with _open(f"{base}/{name}") as r:
                     size = r.headers.get("Content-Length")
                     mb = f" ({int(size) / 1e6:.0f} MB)" if size and size.isdigit() else ""
-                    print(f"solidcraft: downloading solidcraft-cli {version}{mb}, once; it is kept in {folder}", file=sys.stderr, flush=True)
+                    print(f"solidcraft: downloading forgia-cli {version}{mb}, once; it is kept in {folder}", file=sys.stderr, flush=True)
                     shutil.copyfileobj(r, out, 1 << 20)
             except (urllib.error.URLError, OSError, ValueError) as e:
-                raise DownloadError(f"cannot download solidcraft-cli {version}: {base}/{name}: {getattr(e, 'reason', e)}") from e
+                raise DownloadError(f"cannot download forgia-cli {version}: {base}/{name}: {getattr(e, 'reason', e)}") from e
         return install_archive(version, archive, name, expected)
     finally:
         archive.unlink(missing_ok=True)

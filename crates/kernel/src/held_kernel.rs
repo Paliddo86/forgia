@@ -101,7 +101,7 @@ pub fn install(compiled: Vec<Arc<dyn HeldKernel>>) -> Option<&'static str> {
     install_with(compiled, None, None, None)
 }
 
-/// [`install`], with a kernel, a route and a fallback given on the command line (`solidcraft-cli
+/// [`install`], with a kernel, a route and a fallback given on the command line (`forgia-cli
 /// --kernel NAME --kernel-route SPEC --kernel-fallback refuse ...`): the kernel named there wins
 /// over [`KERNEL_ENV`], the route given there goes over [`ROUTE_ENV`]'s, operation by operation,
 /// and the fallback named there wins over [`FALLBACK_ENV`].

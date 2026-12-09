@@ -26,11 +26,11 @@ fn now() -> Result<f64, String> {
     web_sys::window().and_then(|w| w.performance()).map(|p| p.now()).filter(|t| t.is_finite()).ok_or("browser worker clock unavailable".into())
 }
 
-/// `href` names one of the app's own files next to the page: `solidcraft-web[-<hash>]<suffix>`.
+/// `href` names one of the app's own files next to the page: `forgia-web[-<hash>]<suffix>`.
 /// (`compute-worker.js` checks again that it is on the page's origin and folder.)
 fn app_file(href: &str, suffix: &str) -> bool {
     let name = href.strip_prefix("./").unwrap_or(href);
-    let hash = name.strip_prefix("solidcraft-web").and_then(|rest| rest.strip_suffix(suffix));
+    let hash = name.strip_prefix("forgia-web").and_then(|rest| rest.strip_suffix(suffix));
     hash.is_some_and(|h| h.is_empty() || h.strip_prefix('-').is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit())))
 }
 
@@ -41,7 +41,7 @@ impl Port {
         let document = web_sys::window().and_then(|w| w.document()).ok_or("Form CAD worker: no page")?;
         // Trunk's preload links name the files this page runs.
         let link = |selector: &str| document.query_selector(selector).ok().flatten().and_then(|element| element.get_attribute("href"));
-        let glue = link("link[rel='modulepreload'][href*='solidcraft-web']").filter(|href| app_file(href, ".js"));
+        let glue = link("link[rel='modulepreload'][href*='forgia-web']").filter(|href| app_file(href, ".js"));
         let wasm = link("link[rel='preload'][href$='_bg.wasm']").filter(|href| app_file(href, "_bg.wasm"));
         let (Some(glue), Some(wasm)) = (glue, wasm) else { return Err("Form CAD worker: the app's files aren't named on this page".into()) };
         let options = WorkerOptions::new();

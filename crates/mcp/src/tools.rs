@@ -58,7 +58,7 @@ fn expect_schema() -> Value {
     })
 }
 
-/// The tools `solidcraft-cli mcp` lists by default ([`Options::core_tools`]): the command search
+/// The tools `forgia-cli mcp` lists by default ([`Options::core_tools`]): the command search
 /// and call pair, which reach every command, and the session tools an agent uses on most calls.
 /// The others still answer when called by name, and `--all-tools` lists them.
 pub const CORE_TOOLS: &[&str] =
@@ -226,7 +226,7 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
                         "items": {"type": "object", "properties": {"command": {"type": "string"}, "params": {"type": "object"}}, "required": ["command"]},
                     },
                     "path": string("Instead of `commands`: a JSON file holding the steps, an array or {\"commands\": [...]} (as \
-                     `solidcraft-cli run` takes and `solidcraft-cli script` writes), read by this server within the folders the \
+                     `forgia-cli run` takes and `forgia-cli script` writes), read by this server within the folders the \
                      agent may use; the steps run as if they had been sent here"),
                     "rollback": {"type": "boolean", "description": "Undo completed steps when one fails (default true)"},
                     "dry_run": {"type": "boolean", "description": "Run all steps normally (including measure/inspect and `expect`), then unconditionally roll back all document, model and undo/redo history changes so the session is unchanged (`dry_run: true`, `rolled_back: true`). Refuses disk-writing/external steps such as save and export, layout steps and `rollback: false` before anything runs (default false)"},
@@ -461,8 +461,8 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
             "SolidCraft's crash reports on this computer (the app's when connected to it). Without `id`: the list, newest \
              first (id, kind, time, message, command, count, version, path, replayable). With `id`: the whole report: \
              message, location, backtrace, app version and commit, system, the command that crashed and the recent ones, \
-             and design_path / replay_path when it can be replayed: `solidcraft-cli crashes replay <id>`, or \
-             `solidcraft-cli run <replay_path> --in <design_path>`. Reports never leave this computer.",
+             and design_path / replay_path when it can be replayed: `forgia-cli crashes replay <id>`, or \
+             `forgia-cli run <replay_path> --in <design_path>`. Reports never leave this computer.",
             object(
                 json!({
                     "id": string("A report id from the list"),

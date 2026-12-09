@@ -7,11 +7,11 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>SolidCraft Preview</string>
+  <string>Forgia Preview</string>
   <key>CFBundleName</key>
-  <string>SolidCraft Preview</string>
+  <string>Forgia Preview</string>
   <key>CFBundleExecutable</key>
-  <string>solidcraft-preview-extension</string>
+  <string>forgia-preview-extension</string>
   <key>CFBundleIdentifier</key>
   <string>io.github.paliddo86.forgia.preview</string>
   <key>CFBundleInfoDictionaryVersion</key>

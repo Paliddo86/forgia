@@ -1332,8 +1332,8 @@ fn registration_script(root: &Path) -> Result<String, String> {
 }
 
 /// The stand-in's script and wasm for the compute worker, named as Trunk names the app's.
-const STAND_IN_GLUE: &str = "solidcraft-web-0123456789abcdef.js";
-const STAND_IN_WASM: &str = "solidcraft-web-0123456789abcdef_bg.wasm";
+const STAND_IN_GLUE: &str = "forgia-web-0123456789abcdef.js";
+const STAND_IN_WASM: &str = "forgia-web-0123456789abcdef_bg.wasm";
 
 /// Start the stand-in's compute worker as the app does (`compute-worker.js`, sent the app's script
 /// and wasm) and read which build's script it ran.

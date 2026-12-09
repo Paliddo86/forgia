@@ -68,7 +68,7 @@ fn package(root: &Path, manifest: &Value, component: &[u8], tests: &[(&str, Valu
     dir.to_string_lossy().into_owned()
 }
 fn cli(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_solidcraft-cli")).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_forgia-cli")).args(args).output().unwrap()
 }
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -87,10 +87,10 @@ fn plugin_help_lists_each_operation_and_each_operation_has_its_own_help() {
     let precompile = cli(&["plugin", "precompile", "--help"]);
     assert!(precompile.status.success(), "{}", text(&precompile.stderr));
     let (both, check, test, precompile) = (text(&both.stdout), text(&check.stdout), text(&test.stdout), text(&precompile.stdout));
-    assert!(precompile.contains("solidcraft-cli plugin precompile") && !precompile.contains("solidcraft-cli plugin check"), "{precompile}");
-    assert!(both.contains("solidcraft-cli plugin check") && both.contains("solidcraft-cli plugin test"), "{both}");
-    assert!(check.contains("solidcraft-cli plugin check") && !check.contains("solidcraft-cli plugin test"), "{check}");
-    assert!(test.contains("solidcraft-cli plugin test") && !test.contains("solidcraft-cli plugin check"), "{test}");
+    assert!(precompile.contains("forgia-cli plugin precompile") && !precompile.contains("forgia-cli plugin check"), "{precompile}");
+    assert!(both.contains("forgia-cli plugin check") && both.contains("forgia-cli plugin test"), "{both}");
+    assert!(check.contains("forgia-cli plugin check") && !check.contains("forgia-cli plugin test"), "{check}");
+    assert!(test.contains("forgia-cli plugin test") && !test.contains("forgia-cli plugin check"), "{test}");
     // `plugin --help` is every operation's help, one after the other.
     let body = |usage: &str| usage.strip_prefix("usage:\n").unwrap_or_default().to_string();
     assert_eq!(both, format!("usage:\n{}{}{}", body(&check), body(&test), body(&precompile)));
@@ -282,7 +282,7 @@ fn test_user_settings_are_isolated_from_the_user_and_other_cases() {
         for code in [write.to_string(), format!("{read_empty} {write}")] {
             let module = Path::new(&path).join(manifest["runtime"]["module"].as_str().unwrap());
             std::fs::write(module, wat::parse_str(fixture.replace("__CODE__", &code)).unwrap()).unwrap();
-            let output = Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"))
+            let output = Command::new(env!("CARGO_BIN_EXE_forgia-cli"))
                 .args(["plugin", "test", &path, "--json"])
                 .env("SOLIDCRAFT_SETTINGS_DIR", &settings)
                 .output()

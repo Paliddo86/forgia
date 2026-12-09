@@ -1,4 +1,4 @@
-# Snap package (solidcraft-<version>-linux-<arch>.snap on every GitHub release, and the Snap
+# Snap package (forgia-<version>-linux-<arch>.snap on every GitHub release, and the Snap
 # Store when its credentials are configured). Build it with packaging/linux/snap-pack.sh.
 #
 # Like the Flatpak, it repackages the release's own Linux tarball (built on Ubuntu 22.04 by
@@ -7,11 +7,11 @@
 # The binaries need glibc >= 2.35 (core24 has 2.39) and load X11, Wayland, xkbcommon and Vulkan
 # at runtime: the gnome extension supplies the desktop libraries and the GPU userspace (mesa,
 # through the gpu-2404 content interface) for the wgpu viewport.
-name: solidcraft
-title: SolidCraft
+name: forgia
+title: Forgia
 summary: Open-source parametric 3D CAD
 description: |
-  SolidCraft is an open-source parametric 3D CAD application written in Rust. Sketch on a
+  Forgia is an open-source parametric 3D CAD application written in Rust. Sketch on a
   plane, constrain and dimension the sketch, turn profiles into solids on a feature timeline,
   and change a parameter to watch the timeline rebuild.
 
@@ -21,13 +21,13 @@ description: |
   - STEP and IGES import and export; 3MF, STL and OBJ
   - Every action is a command, scriptable from a CLI, a JSON control channel and an MCP server
 
-  The command-line tool is `solidcraft.cli` (for example `solidcraft.cli mcp`).
+  The command-line tool is `forgia.cli` (for example `forgia.cli mcp`).
 adopt-info: solidcraft
 license: MIT OR Apache-2.0
-contact: https://github.com/bherbruck/solidcraft/issues
-website: https://docs.solidcraft.io/
-source-code: https://github.com/bherbruck/solidcraft
-issues: https://github.com/bherbruck/solidcraft/issues
+contact: https://github.com/Paliddo86/forgia/issues
+website: https://github.com/Paliddo86/forgia
+source-code: https://github.com/Paliddo86/forgia
+issues: https://github.com/Paliddo86/forgia/issues
 icon: stage/share/icons/hicolor/512x512/apps/io.github.paliddo86.forgia.png
 base: core24
 grade: stable
@@ -40,7 +40,7 @@ platforms:
 
 apps:
   solidcraft:
-    command: usr/bin/solidcraft
+    command: usr/bin/forgia
     desktop: usr/share/applications/io.github.paliddo86.forgia.desktop
     # Ties the snap to the AppStream id (io.github.paliddo86.forgia, the same in every package) so
     # software centres treat it as the same app.
@@ -60,16 +60,16 @@ apps:
       # on 127.0.0.1 for agents and tests.
       - network
       - network-bind
-  # solidcraft:// links (a Workshop page's Open in SolidCraft button): the same app, started by
-  # the hidden handler entry (`Exec=solidcraft --open-url %u`, which snapd points at this app),
+  # solidcraft:// links (a Workshop page's Open in Forgia button): the same app, started by
+  # the hidden handler entry (`Exec=forgia --open-url %u`, which snapd points at this app),
   # so the visible entry above opens files as it always has.
   workshop-links:
-    command: usr/bin/solidcraft
+    command: usr/bin/forgia
     desktop: usr/share/applications/io.github.paliddo86.forgia.workshop-links.desktop
     extensions: [gnome]
     plugs: *app-plugs
   cli:
-    command: usr/bin/solidcraft-cli
+    command: usr/bin/forgia-cli
     plugs: [home, removable-media, network, network-bind]
 
 parts:

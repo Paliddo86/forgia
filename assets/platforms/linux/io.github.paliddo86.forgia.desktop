@@ -1,14 +1,14 @@
 # Russian translation © 2026 SuperSfera LLC, MIT OR Apache-2.0
 [Desktop Entry]
 Type=Application
-Name=SolidCraft
-Name[ru]=SolidCraft
+Name=Forgia
+Name[ru]=Forgia
 GenericName=3D CAD
 GenericName[ru]=3D САПР
 Comment=Parametric 3D CAD
 Comment[ru]=Параметрическая 3D САПР
-Exec=solidcraft %f
-TryExec=solidcraft
+Exec=forgia %f
+TryExec=forgia
 Icon=io.github.paliddo86.forgia
 Terminal=false
 StartupNotify=true

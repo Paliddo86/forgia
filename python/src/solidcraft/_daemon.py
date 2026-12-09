@@ -1,4 +1,4 @@
-"""The session daemon: one ``solidcraft-cli mcp`` process that several scripts share, so a design
+"""The session daemon: one ``forgia-cli mcp`` process that several scripts share, so a design
 lives on between them (an agent runs each script as its own process).
 
 ``solidcraft-session serve`` starts it and writes ``{"port", "token", "pid"}`` to the session file
@@ -27,7 +27,7 @@ def session_file() -> Path:
 
 
 def serve(mcp_args: Sequence[str], path: Path | None = None, cli: str | None = None, ready: threading.Event | None = None) -> None:
-    """Serve until a ``stop`` request; ``mcp_args`` go to ``solidcraft-cli mcp``."""
+    """Serve until a ``stop`` request; ``mcp_args`` go to ``forgia-cli mcp``."""
     path = path or session_file()
     client = Client(mcp_args, cli=cli)
     token = secrets.token_hex(16)

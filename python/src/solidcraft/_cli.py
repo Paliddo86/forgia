@@ -1,9 +1,9 @@
-"""``solidcraft``: run the ``solidcraft-cli`` this package finds, with every argument passed on.
+"""``solidcraft``: run the ``forgia-cli`` this package finds, with every argument passed on.
 
     uvx solidcraft mcp                       # the MCP server, over stdio
     uvx solidcraft --version
     uvx solidcraft run replay.json --in part.sc
-    uvx solidcraft install-cli [--from FILE] [--force]   # put solidcraft-cli in a user bin folder
+    uvx solidcraft install-cli [--from FILE] [--force]   # put forgia-cli in a user bin folder
 
 The binary is the one the client uses (``locate_cli``): ``$SOLIDCRAFT_CLI``, the one downloaded for
 this version, a ``PATH`` one of the same minor version or newer, else this version's own, downloaded
@@ -72,7 +72,7 @@ def install_cli(args: list[str]) -> int:
         else:
             cli = _download.cached(version) or (None if _download.disabled() else _download.download(version))
             if cli is None:
-                print(f"solidcraft: no solidcraft-cli {version} downloaded yet and SOLIDCRAFT_NO_DOWNLOAD is set; use --from FILE", file=sys.stderr)
+                print(f"solidcraft: no forgia-cli {version} downloaded yet and SOLIDCRAFT_NO_DOWNLOAD is set; use --from FILE", file=sys.stderr)
                 return 1
     except (_download.DownloadError, OSError) as e:
         print(f"solidcraft: {e}", file=sys.stderr)
@@ -93,7 +93,7 @@ def install_cli(args: list[str]) -> int:
     except OSError as e:
         print(f"solidcraft: cannot install to {dest}: {e}", file=sys.stderr)
         return 1
-    print(f"installed solidcraft-cli {version} as {dest}")
+    print(f"installed forgia-cli {version} as {dest}")
     on_path = any(Path(p).resolve() == folder.resolve() for p in os.environ.get("PATH", "").split(os.pathsep) if p)
     if not on_path:
         if os.name == "nt":

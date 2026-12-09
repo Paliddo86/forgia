@@ -1,4 +1,4 @@
-"""The ``solidcraft`` command: it runs the found solidcraft-cli with every argument and its exit code."""
+"""The ``solidcraft`` command: it runs the found forgia-cli with every argument and its exit code."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ SRC = str(Path(solidcraft.__file__).resolve().parents[1])
 
 
 def fake_cli(tmp_path: Path) -> Path:
-    """A stand-in solidcraft-cli: prints its arguments and a stdin line, exits with $FAKE_EXIT."""
-    p = tmp_path / "solidcraft-cli"
+    """A stand-in forgia-cli: prints its arguments and a stdin line, exits with $FAKE_EXIT."""
+    p = tmp_path / "forgia-cli"
     p.write_text(textwrap.dedent(f"""\
         #!{sys.executable}
         import json, os, sys
@@ -69,12 +69,12 @@ def test_no_binary_is_a_clear_error_not_a_traceback(tmp_path):
     r = run(["--version"], env)
     assert r.returncode == 1
     assert "Traceback" not in r.stderr
-    assert "SOLIDCRAFT_CLI" in r.stderr and "install SolidCraft from solidcraft.io" in r.stderr
+    assert "SOLIDCRAFT_CLI" in r.stderr and "install Forgia from https://github.com/Paliddo86/forgia/releases" in r.stderr
 
 
 def test_a_path_cli_that_cannot_start_names_the_file(tmp_path):
-    # A solidcraft-cli on PATH whose interpreter is gone (as a script left behind by a removed install).
-    cli = tmp_path / "solidcraft-cli"
+    # A forgia-cli on PATH whose interpreter is gone (as a script left behind by a removed install).
+    cli = tmp_path / "forgia-cli"
     cli.write_text("#!/nonexistent/interpreter\n")
     cli.chmod(0o755)
     env = env_with(SOLIDCRAFT_NO_DOWNLOAD="1", HOME=str(tmp_path), XDG_CACHE_HOME=str(tmp_path / "cache"))
@@ -85,7 +85,7 @@ def test_a_path_cli_that_cannot_start_names_the_file(tmp_path):
     assert f"{cli} (found on PATH) cannot start" in r.stderr
 
 
-def test_a_missing_solidcraft_cli_path_is_a_clear_error(tmp_path):
+def test_a_missing_forgia_cli_path_is_a_clear_error(tmp_path):
     r = run(["--version"], env_with(SOLIDCRAFT_CLI=str(tmp_path / "nope")))
     assert r.returncode == 127
     assert "Traceback" not in r.stderr and "nope" in r.stderr

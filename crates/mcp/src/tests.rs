@@ -327,7 +327,7 @@ fn document_only_atomic_tool_fallback_keeps_existing_checkpoint_rollback_behavio
     assert!(backend.calls.iter().any(|(_, command)| command == "edit.restore_checkpoint"));
 }
 
-/// Screenshots are drawn on the GPU by the renderer the host installs (`solidcraft-cli mcp`); the
+/// Screenshots are drawn on the GPU by the renderer the host installs (`forgia-cli mcp`); the
 /// tests install the same one. `false`, with the reason printed, on a machine without a GPU
 /// adapter: the screenshots are then left out of the test.
 fn renders() -> bool {
@@ -2662,7 +2662,7 @@ fn save_overwrite_replaces_a_design_file_changed_on_disk() {
 fn compare_picture_returns_the_overlay_as_an_image() {
     use image::ImageEncoder as _;
     use std::io::Cursor;
-    // A scoped server, like `solidcraft-cli mcp`: the reference must be inside the folders.
+    // A scoped server, like `forgia-cli mcp`: the reference must be inside the folders.
     let base = solidcraft_engine::io::vfs::temp_dir().join(format!("solidcraft-mcp-compare-{}", std::process::id()));
     let recovery = base.join("recovery");
     std::fs::create_dir_all(&recovery).unwrap();
@@ -5084,7 +5084,7 @@ fn batch_runs_a_script_file() {
     let bodies = tool(&mut s, "inspect_design", json!({"measure": false}))["bodies"].as_array().map(Vec::len);
     assert_eq!(bodies, Some(1));
 
-    // `{commands}`, as `solidcraft-cli script` writes it; a failing step rolls the batch back.
+    // `{commands}`, as `forgia-cli script` writes it; a failing step rolls the batch back.
     let script = json!({"commands": [{"command": "solid.box", "params": {"length": 5, "width": 5, "height": 5}}, {"command": "parameters.change", "params": {"name": "h2", "expression": "1 +"}}]});
     let r = raw_tool(&mut s, "batch", json!({"path": file(&root, "script.json", &script.to_string())}));
     assert_eq!(r["result"]["isError"], true, "{r}");

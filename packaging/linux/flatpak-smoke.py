@@ -31,7 +31,7 @@ unset WGPU_BACKEND WGPU_BACKENDS
 # The control channel's token (docs/control-protocol.md), set here so this client knows it.
 SOLIDCRAFT_CONTROL_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
 export SOLIDCRAFT_CONTROL_TOKEN
-solidcraft --control 18837 >"$work/app.log" 2>&1 &
+forgia --control 18837 >"$work/app.log" 2>&1 &
 app=$!
 cleanup() {
   kill "$app" 2>/dev/null || true
@@ -179,10 +179,10 @@ def frame_statistics(png):
 def probe(gl_saved_four=False):
     shell = SANDBOX_PROBE
     if gl_saved_four:
-        shell = shell.replace('solidcraft --control',
+        shell = shell.replace('forgia --control',
                               'mkdir -p "$XDG_DATA_HOME/solidcraft"\n'
                               'printf \'{"msaa":4}\' >"$XDG_DATA_HOME/solidcraft/graphics.json"\n'
-                              'export WGPU_BACKEND=gl\nsolidcraft --control')
+                              'export WGPU_BACKEND=gl\nforgia --control')
     result = subprocess.run(["flatpak", "run", "--user", "--command=bash", APP_ID, "-c", shell],
                             text=True, capture_output=True, timeout=125)
     if result.returncode:

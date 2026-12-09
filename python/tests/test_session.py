@@ -1,4 +1,4 @@
-"""The client against a real headless SolidCraft (`SOLIDCRAFT_CLI`, or `solidcraft-cli` on PATH)."""
+"""The client against a real headless SolidCraft (`SOLIDCRAFT_CLI`, or `forgia-cli` on PATH)."""
 
 from __future__ import annotations
 

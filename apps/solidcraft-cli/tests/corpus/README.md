@@ -5,7 +5,7 @@ current build and checks that it is upgraded to the current file format, that it
 (a feature may fail only by asking for a reference it lost to be picked again, or a sketch by
 naming the projections it lost; what it rebuilds to is today's), and that damaged and hostile
 variants of it never panic. The `.expected.json`
-next to each is `solidcraft-cli eval` of that file by the build that saved it (bodies, volumes,
+next to each is `forgia-cli eval` of that file by the build that saved it (bodies, volumes,
 areas, world bounding boxes), kept as a record of what that build made; no test compares with
 it.
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Build and package SolidCraft for Linux (<arch> is x86_64 or aarch64):
+# Build and package Forgia for Linux (<arch> is x86_64 or aarch64):
 #
-#   $DIST/solidcraft-<version>-linux-<arch>.AppImage        any distro with glibc >= the build host's
-#   $DIST/solidcraft-<version>-linux-<arch>.AppImage.zsync  delta updates (needs zsyncmake)
-#   $DIST/solidcraft-<version>-linux-<arch>.deb             Debian, Ubuntu, Mint, Pop!_OS, ...
-#   $DIST/solidcraft-<version>-linux-<arch>.rpm             Fedora, openSUSE, RHEL, ...
-#   $DIST/solidcraft-<version>-linux-<arch>.tar.gz          plain FHS-style tree (bin/, share/)
+#   $DIST/forgia-<version>-linux-<arch>.AppImage        any distro with glibc >= the build host's
+#   $DIST/forgia-<version>-linux-<arch>.AppImage.zsync  delta updates (needs zsyncmake)
+#   $DIST/forgia-<version>-linux-<arch>.deb             Debian, Ubuntu, Mint, Pop!_OS, ...
+#   $DIST/forgia-<version>-linux-<arch>.rpm             Fedora, openSUSE, RHEL, ...
+#   $DIST/forgia-<version>-linux-<arch>.tar.gz          plain FHS-style tree (bin/, share/)
 #
 # Usage: packaging/linux/package.sh [--skip-build] [--formats "appimage deb rpm tar"]
 #
@@ -37,10 +37,10 @@ case "$ARCH" in
   aarch64 | arm64) ARCH=aarch64; DEB_ARCH=arm64 ;;
   *) echo "unsupported architecture $ARCH" >&2; exit 2 ;;
 esac
-export SOLIDCRAFT_MAINTAINER="${SOLIDCRAFT_MAINTAINER:-SolidCraft contributors <https://github.com/bherbruck/solidcraft>}"
-BASENAME="solidcraft-$VERSION-linux-$ARCH"
+export SOLIDCRAFT_MAINTAINER="${SOLIDCRAFT_MAINTAINER:-$PRODUCT_NAME contributors <https://github.com/Paliddo86/forgia>}"
+BASENAME="$FILE_STEM-$VERSION-linux-$ARCH"
 
-echo "==> SolidCraft $VERSION for Linux $ARCH ($FORMATS)"
+echo "==> $PRODUCT_NAME $VERSION for Linux $ARCH ($FORMATS)"
 
 if [ "$SKIP_BUILD" = 0 ]; then
   if [ -n "${CROSS_TARGET:-}" ]; then
@@ -63,16 +63,16 @@ rm -rf "$WORK"
 
 # The crash symbol index: the app ships stripped, so its frame names live here
 # (docs/crash-reports.md). Written from the unstripped binary; strip does not move addresses.
-(cd "$ROOT" && cargo xtask symbols "$BIN/solidcraft" --out "$WORK/index/SolidCraft.sym.gz")
+(cd "$ROOT" && cargo xtask symbols "$BIN/$BIN_NAME" --out "$WORK/index/$PRODUCT_NAME.sym.gz")
 
 # ---- stage an FHS tree (shared by every format) -------------------------------------------------
-# One engine binary per package: solidcraft-cli is the launcher that starts solidcraft as the CLI
+# One engine binary per package: forgia-cli is the launcher that starts forgia as the CLI
 # (apps/solidcraft-cli/src/bundle_stub.rs). The real CLI ships on its own for headless use, in
-# solidcraft-cli-<version>-linux-<arch>.tar.gz below.
-install -Dm755 "$BIN/solidcraft" "$STAGE/usr/bin/solidcraft"
-install -Dm755 "$BIN/solidcraft-cli-bundle" "$STAGE/usr/bin/solidcraft-cli"
-strip "$STAGE/usr/bin/solidcraft" "$STAGE/usr/bin/solidcraft-cli" 2>/dev/null || true
-install -Dm644 "$WORK/index/SolidCraft.sym.gz" "$STAGE/usr/lib/solidcraft/SolidCraft.sym.gz"
+# forgia-cli-<version>-linux-<arch>.tar.gz below.
+install -Dm755 "$BIN/$BIN_NAME" "$STAGE/usr/bin/$BIN_NAME"
+install -Dm755 "$BIN/$CLI_NAME-bundle" "$STAGE/usr/bin/$CLI_NAME"
+strip "$STAGE/usr/bin/$BIN_NAME" "$STAGE/usr/bin/$CLI_NAME" 2>/dev/null || true
+install -Dm644 "$WORK/index/$PRODUCT_NAME.sym.gz" "$STAGE/usr/lib/$FILE_STEM/$PRODUCT_NAME.sym.gz"
 install -Dm644 "$ROOT/assets/platforms/linux/$APP_ID.desktop" "$STAGE/usr/share/applications/$APP_ID.desktop"
 # solidcraft:// links: a hidden entry of their own, so the visible one opens files as it always has.
 install -Dm644 "$ROOT/assets/platforms/linux/$APP_ID.workshop-links.desktop" "$STAGE/usr/share/applications/$APP_ID.workshop-links.desktop"
@@ -80,21 +80,21 @@ install -Dm644 "$ROOT/assets/platforms/linux/$APP_ID.mime.xml" "$STAGE/usr/share
 mkdir -p "$STAGE/usr/share/metainfo"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@DATE@/$SOLIDCRAFT_BUILD_DATE/g" \
   "$ROOT/assets/platforms/linux/$APP_ID.metainfo.xml.in" >"$STAGE/usr/share/metainfo/$APP_ID.metainfo.xml"
-make_icons "$BIN/solidcraft-cli" "$WORK/icons"
+make_icons "$BIN/$CLI_NAME" "$WORK/icons"
 mkdir -p "$STAGE/usr/share/icons"
 cp -R "$WORK/icons/hicolor" "$STAGE/usr/share/icons/"
-mkdir -p "$STAGE/usr/share/doc/solidcraft"
-copy_docs "$STAGE/usr/share/doc/solidcraft"
+mkdir -p "$STAGE/usr/share/doc/$FILE_STEM"
+copy_docs "$STAGE/usr/share/doc/$FILE_STEM"
 
 # The real CLI alone, for headless use and the Python client (packaging/python/wheels.sh): the
 # package above carries the launcher, so the CLI is published beside it, with the licence files.
-CLI_DIR="$WORK/cli/solidcraft-cli-$VERSION-linux-$ARCH"
+CLI_DIR="$WORK/cli/$CLI_NAME-$VERSION-linux-$ARCH"
 mkdir -p "$CLI_DIR"
-install -m 755 "$BIN/solidcraft-cli" "$CLI_DIR/solidcraft-cli"
-strip "$CLI_DIR/solidcraft-cli" 2>/dev/null || true
+install -m 755 "$BIN/$CLI_NAME" "$CLI_DIR/$CLI_NAME"
+strip "$CLI_DIR/$CLI_NAME" 2>/dev/null || true
 copy_docs "$CLI_DIR"
-tar -C "$WORK/cli" -czf "$DIST/solidcraft-cli-$VERSION-linux-$ARCH.tar.gz" "solidcraft-cli-$VERSION-linux-$ARCH"
-echo "wrote $DIST/solidcraft-cli-$VERSION-linux-$ARCH.tar.gz"
+tar -C "$WORK/cli" -czf "$DIST/$CLI_NAME-$VERSION-linux-$ARCH.tar.gz" "$CLI_NAME-$VERSION-linux-$ARCH"
+echo "wrote $DIST/$CLI_NAME-$VERSION-linux-$ARCH.tar.gz"
 
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$STAGE/usr/share/applications/$APP_ID.desktop" "$STAGE/usr/share/applications/$APP_ID.workshop-links.desktop"
@@ -127,7 +127,7 @@ fi
 
 # ---- AppImage -----------------------------------------------------------------------------------
 if has appimage; then
-  APPDIR="$WORK/SolidCraft.AppDir"
+  APPDIR="$WORK/$PRODUCT_NAME.AppDir"
   cp -R "$STAGE" "$APPDIR"
   mv "$APPDIR/usr/share/doc" "$WORK/doc-unused"
   # AppRun is a script, not a symlink: it installs the .desktop entry and icons into
@@ -153,8 +153,8 @@ if has appimage; then
   # Update information: AppImageUpdate and the like fetch only the changed blocks of a newer
   # release through the .zsync published next to each AppImage. `latest` is the newest published
   # release that is not a pre-release.
-  REPO="${GITHUB_REPOSITORY:-bherbruck/solidcraft}"
-  UPDATE_INFO="gh-releases-zsync|${REPO%%/*}|${REPO#*/}|latest|solidcraft-*-linux-$ARCH.AppImage.zsync"
+  REPO="${GITHUB_REPOSITORY:-Paliddo86/forgia}"
+  UPDATE_INFO="gh-releases-zsync|${REPO%%/*}|${REPO#*/}|latest|$FILE_STEM-*-linux-$ARCH.AppImage.zsync"
   # Extract-and-run: works without FUSE (containers, CI). With zsyncmake on the host appimagetool
   # also writes the .zsync, into its working directory, hence the cd.
   (cd "$DIST" && ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream -u "$UPDATE_INFO" "$APPDIR" "$OUT")
@@ -166,6 +166,6 @@ if has appimage; then
   fi
 fi
 
-"$STAGE/usr/bin/solidcraft-cli" --version
+"$STAGE/usr/bin/$CLI_NAME" --version
 echo "==> done"
 ls -lh "$DIST"

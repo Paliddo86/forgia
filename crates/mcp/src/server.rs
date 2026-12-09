@@ -645,13 +645,13 @@ impl Server {
         self.inner = self.inner.with_notifier(emit);
         self
     }
-    /// Confine the files tool calls may reach to `scope` (`None`: anywhere). `solidcraft-cli mcp`
+    /// Confine the files tool calls may reach to `scope` (`None`: anywhere). `forgia-cli mcp`
     /// always sets one unless started with `--allow-any-path` (docs/mcp.md).
     pub fn with_path_scope(mut self, scope: Option<PathScope>) -> Self {
         self.inner.tools().scope = scope;
         self
     }
-    /// Shape tool output with `options` (default: as always; `solidcraft-cli mcp --compact` or
+    /// Shape tool output with `options` (default: as always; `forgia-cli mcp --compact` or
     /// `SOLIDCRAFT_MCP_COMPACT=1` turn on compact output, docs/mcp.md). The app's Preferences can
     /// turn an option on too ([`Server::options`]).
     pub fn with_options(mut self, options: Options) -> Self {

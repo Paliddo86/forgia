@@ -1,4 +1,4 @@
-//! A design file as text, for `git diff` (#626). Git runs `solidcraft-cli textconv` on each side of
+//! A design file as text, for `git diff` (#626). Git runs `forgia-cli textconv` on each side of
 //! a diff and compares the text, so a `.sc` container, which is a ZIP, shows its changes too.
 //!
 //! - A `.json` design is laid out as a `.json` save lays it out (`json_layout`), whatever layout

@@ -55,7 +55,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params(
             "limit?: number (default 20). Lists this computer's crash reports, newest first: {dir, reports: [{id, kind, time, message, \
              command, count, version, path, replayable}]}. kind: command_panic | panic | kernel_panic_recovered | unclean_exit | device_lost | device_lost_recovered (a lost graphics device replaced in the same session, with its renderer). \
-             Read one with diagnostics.crash_report; reproduce it with `solidcraft-cli crashes replay <id>`",
+             Read one with diagnostics.crash_report; reproduce it with `forgia-cli crashes replay <id>`",
         ),
     CommandSpec::new("diagnostics.crash_report", "Crash Report", crate::checked!("diagnostics.crash_report", read))
         .any_part()
@@ -66,7 +66,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params(
             "id: report id. The whole report: message, location, backtrace, app version and commit, system, the command that \
              crashed and the recent ones, notes, and design_path / replay_path when the crash can be replayed \
-             (`solidcraft-cli run <replay_path> --in <design_path>`)",
+             (`forgia-cli run <replay_path> --in <design_path>`)",
         ),
     CommandSpec::new("diagnostics.crash_reports.clear", "Delete Crash Reports", crate::checked!("diagnostics.crash_reports.clear", clear))
         .any_part()
@@ -282,7 +282,7 @@ fn report_issue(s: &mut Session, p: &Value) -> Result<Value> {
     if !crate::report_issue::host_attached() {
         return Err(bad(
             cmd,
-            "not supported yet: reports are filed from the SolidCraft app; connect to it (solidcraft-cli mcp --connect) instead of a headless session",
+            "not supported yet: reports are filed from the SolidCraft app; connect to it (forgia-cli mcp --connect) instead of a headless session",
         ));
     }
     let id = crate::report_issue::submit(s.uid, p.clone());

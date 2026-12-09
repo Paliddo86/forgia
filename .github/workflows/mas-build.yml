@@ -87,10 +87,10 @@ jobs:
         with:
           name: mas-bin-${{ matrix.arch }}
           path: |
-            target/${{ matrix.target }}/release/solidcraft
-            target/${{ matrix.target }}/release/solidcraft-cli-bundle
-            target/${{ matrix.target }}/release/solidcraft-thumbnail-extension
-            target/${{ matrix.target }}/release/solidcraft-preview-extension
+            target/${{ matrix.target }}/release/forgia
+            target/${{ matrix.target }}/release/forgia-cli-bundle
+            target/${{ matrix.target }}/release/forgia-thumbnail-extension
+            target/${{ matrix.target }}/release/forgia-preview-extension
           if-no-files-found: error
 
   mas:
@@ -139,7 +139,7 @@ jobs:
           if [ "$MODE" = adhoc ]; then args+=(--adhoc); fi
           if [ "$MODE" = store ] && [ "$UPLOAD" = true ]; then args+=(--upload); fi
           # Artifacts don't keep the executable bit.
-          chmod +x target/*-apple-darwin/release/solidcraft*
+          chmod +x target/*-apple-darwin/release/forgia*
           packaging/macos/mas.sh --skip-build "${args[@]}"
       - name: Remove the keychain, API key and profiles
         if: always() && env.MODE == 'store'

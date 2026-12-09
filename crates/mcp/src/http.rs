@@ -13,7 +13,7 @@ pub use solidcraft_mcp_server::http::{
     is_loopback_host_port, is_loopback_origin, parse_loopback_addr, tokens_match,
 };
 
-/// Environment variable providing an explicit Bearer token for `solidcraft-cli mcp --http`.
+/// Environment variable providing an explicit Bearer token for `forgia-cli mcp --http`.
 pub const TOKEN_ENV: &str = "SOLIDCRAFT_MCP_TOKEN";
 
 /// Minimum length accepted for an externally supplied MCP HTTP bearer token.

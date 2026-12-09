@@ -6,9 +6,18 @@
 #   ROOT                    workspace root
 #   VERSION                 [workspace.package] version from Cargo.toml (override: SOLIDCRAFT_VERSION)
 #
+#   PRODUCT_NAME            the product's name, as a person reads it (Forgia)
+#   FILE_STEM               the stem of every published file name (forgia-<version>-…)
+#   BIN_NAME                the app's program, and the name of the file that holds it (forgia)
+#   CLI_NAME                the command-line program (forgia-cli)
+#
 #   DIST                    output directory for release artifacts (default: $ROOT/dist/release)
 #   SOLIDCRAFT_BUILD_DATE   UTC build date, YYYY-MM-DD
 #   CARGO_TARGET_DIR        cargo's target dir (default: $ROOT/target)
+#
+# The Cargo packages keep their upstream names (`solidcraft`, `solidcraft-cli`, …) so that a merge
+# from upstream stays small; only the programs they build and the files released carry the fork's
+# name (`[[bin]]` in apps/*/Cargo.toml).
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export ROOT
@@ -35,6 +44,18 @@ export DIST
 
 export SOLIDCRAFT_BUILD_DATE="${SOLIDCRAFT_BUILD_DATE:-$(date -u +%Y-%m-%d)}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+
+# The fork's name, in the one place the packaging scripts read it: the product as a person reads it,
+# the stem of every published file name, the app's program and the CLI's. The app id below is the
+# same fork (`io.github.paliddo86.forgia`).
+PRODUCT_NAME=Forgia
+export PRODUCT_NAME
+FILE_STEM=forgia
+export FILE_STEM
+BIN_NAME=forgia
+export BIN_NAME
+CLI_NAME=forgia-cli
+export CLI_NAME
 # The reverse-DNS id: Flatpak app id, desktop, metainfo and MIME file names, icon name and the
 # window's Wayland app_id / X11 class. Earlier releases used io.tangencylabs.solidcraft (up to the
 # fork's own id) and ai.storyteller.solidcraft (0.8 until then); the Flatpak repository rebases them
@@ -48,7 +69,7 @@ warn() {
 }
 
 # Copy the licence, notice and readme files into a package directory. The programs also carry
-# them (Help > About > Licences, `solidcraft-cli licences`).
+# them (Help > About > Licences, `forgia-cli licences`).
 copy_docs() {
   local dest="$1" f
   for f in README.md LICENSE-MIT LICENSE-APACHE NOTICE THIRD-PARTY-LICENSES.txt; do

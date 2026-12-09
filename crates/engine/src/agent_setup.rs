@@ -1,5 +1,5 @@
-//! `solidcraft-cli mcp setup` and Help > Connect AI assistants: add a `solidcraft` MCP server entry
-//! to the AI clients installed on this machine, using the `solidcraft-cli` path given.
+//! `forgia-cli mcp setup` and Help > Connect AI assistants: add a `solidcraft` MCP server entry
+//! to the AI clients installed on this machine, using the `forgia-cli` path given.
 //!
 //! Only the `solidcraft` entries change; every other byte (other servers, other settings, comments,
 //! key order) stays as it was. Updates replace the file atomically, keeping the previous version
@@ -113,12 +113,12 @@ pub fn current_exe() -> Result<String, String> {
     Ok(plain_path(&exe.canonicalize().unwrap_or(exe)))
 }
 
-/// The first line AppRun puts under `#!/bin/sh` in the `solidcraft-cli` wrapper it writes
+/// The first line AppRun puts under `#!/bin/sh` in the `forgia-cli` wrapper it writes
 /// (packaging/linux/AppRun).
-const APPIMAGE_WRAPPER_MARKER: &str = "# solidcraft-cli wrapper written by the SolidCraft AppImage";
+const APPIMAGE_WRAPPER_MARKER: &str = "# forgia-cli wrapper written by the Forgia AppImage";
 
 /// What to tell the user when [`lasting_cli`] finds nothing to register.
-pub const NO_LASTING_CLI: &str = "no lasting solidcraft-cli: this AppImage has not written its launcher in ~/.local/bin (desktop \
+pub const NO_LASTING_CLI: &str = "no lasting forgia-cli: this AppImage has not written its launcher in ~/.local/bin (desktop \
 integration is off, or another file is there), so no assistant was changed; see docs/mcp.md";
 
 /// The command to write into a client's configuration for the CLI at `cli`. An AppImage runs from
@@ -136,7 +136,7 @@ fn lasting_in(cli: &str, appdir: Option<&Path>, bin: Option<&Path>) -> Option<St
     if !appdir.is_some_and(|d| real(Path::new(cli)).starts_with(real(d))) {
         return Some(cli.to_owned());
     }
-    let wrapper = bin?.join("solidcraft-cli");
+    let wrapper = bin?.join("forgia-cli");
     let ours = std::fs::read_to_string(&wrapper).is_ok_and(|t| t.lines().any(|l| l == APPIMAGE_WRAPPER_MARKER));
     ours.then(|| plain_path(&wrapper))
 }
@@ -282,7 +282,7 @@ enum Verdict {
 fn is_solidcraft_cli(command: &str) -> bool {
     let name = command.rsplit(['/', '\\']).next().unwrap_or(command).to_ascii_lowercase();
     let stem = name.strip_suffix(".exe").unwrap_or(&name);
-    stem == "solidcraft-cli"
+    stem == "forgia-cli"
 }
 
 /// The command and arguments of an entry, whether it spells them as `command` + `args` or as
@@ -701,7 +701,7 @@ fn write_config(path: &Path, expected: Option<&str>, text: &str) -> std::io::Res
 }
 
 /// Set up every detected client (or `--client NAME`; flags `--dry-run`, `--live`) for the
-/// `solidcraft-cli` at `exe`. Returns the result lines, one per client file, and whether every
+/// `forgia-cli` at `exe`. Returns the result lines, one per client file, and whether every
 /// client succeeded.
 pub fn setup(args: &[String], env: &Env, exe: &str) -> Result<(Vec<String>, bool), String> {
     let dry_run = args.iter().any(|a| a == "--dry-run");
@@ -813,7 +813,7 @@ pub struct Quiet {
     pub removed: Vec<&'static str>,
 }
 
-/// Make `solidcraft-cli` at `exe` available to every installed client (`Mode::Add`), or take
+/// Make `forgia-cli` at `exe` available to every installed client (`Mode::Add`), or take
 /// the entries setup wrote out of them again (`remove`). Quiet and best effort, for the app: a
 /// client that fails is skipped. The rules for the user's own entries are the same as `setup`'s.
 pub fn quiet(env: &Env, exe: &str, remove: bool) -> Quiet {
@@ -837,7 +837,7 @@ pub fn quiet(env: &Env, exe: &str, remove: bool) -> Quiet {
 mod tests {
     use super::*;
 
-    const EXE: &str = "/opt/solidcraft/solidcraft-cli";
+    const EXE: &str = "/opt/solidcraft/forgia-cli";
 
     fn edit(text: &str, shape: Shape) -> (String, Vec<(&'static str, Change)>) {
         let mut t = text.to_owned();
@@ -873,7 +873,7 @@ mod tests {
 
     #[test]
     fn stale_path_is_updated_and_custom_entries_are_not() {
-        let old = r#"{"mcpServers": {"solidcraft": {"command": "C:\\Old\\solidcraft-cli.exe", "args": ["mcp"], "env": {"A": "1"}}}}"#;
+        let old = r#"{"mcpServers": {"solidcraft": {"command": "C:\\Old\\forgia-cli.exe", "args": ["mcp"], "env": {"A": "1"}}}}"#;
         let (t, c) = edit(old, Shape::McpServers);
         assert_eq!(c, [("solidcraft", Change::Updated)]);
         let v: Value = serde_json::from_str(&t).unwrap();
@@ -881,7 +881,7 @@ mod tests {
         assert_eq!(v["mcpServers"]["solidcraft"]["env"], json!({"A": "1"}), "other fields stay");
 
         // The user added an argument: theirs.
-        let custom = r#"{"mcpServers": {"solidcraft": {"command": "/x/solidcraft-cli", "args": ["mcp", "--allow-any-path"]}}}"#;
+        let custom = r#"{"mcpServers": {"solidcraft": {"command": "/x/forgia-cli", "args": ["mcp", "--allow-any-path"]}}}"#;
         let (t, c) = edit(custom, Shape::McpServers);
         assert_eq!(c, [("solidcraft", Change::Custom)]);
         assert_eq!(t.trim_end(), custom);
@@ -899,7 +899,7 @@ mod tests {
         let (t, _) = edit("{\"mcp\": {}}", Shape::OpenCode);
         let v: Value = serde_json::from_str(&t).unwrap();
         assert_eq!(v["mcp"]["solidcraft"], json!({"type": "local", "command": [EXE, "mcp"], "enabled": true}));
-        let stale = r#"{"mcp": {"solidcraft": {"type": "local", "command": ["/old/solidcraft-cli", "mcp"], "enabled": false}}}"#;
+        let stale = r#"{"mcp": {"solidcraft": {"type": "local", "command": ["/old/forgia-cli", "mcp"], "enabled": false}}}"#;
         let (t, c) = edit(stale, Shape::OpenCode);
         assert_eq!(c, [("solidcraft", Change::Updated)]);
         let v: Value = serde_json::from_str(&t).unwrap();
@@ -913,12 +913,12 @@ mod tests {
         let (appdir, bin) = (root.join(".mount_solidc"), root.join("bin"));
         std::fs::create_dir_all(appdir.join("usr/bin")).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
-        let inside = plain_path(&appdir.join("usr/bin/solidcraft-cli"));
+        let inside = plain_path(&appdir.join("usr/bin/forgia-cli"));
         // The file exists, as in a real mount: a missing one cannot be canonicalized.
         std::fs::write(&inside, "").unwrap();
         let lasting = |cli: &str| lasting_in(cli, Some(&appdir), Some(&bin));
         assert_eq!(lasting(&inside), None, "no wrapper: nothing to register");
-        let wrapper = bin.join("solidcraft-cli");
+        let wrapper = bin.join("forgia-cli");
         std::fs::write(&wrapper, "#!/bin/sh\necho mine\n").unwrap();
         assert_eq!(lasting(&inside), None, "a file the user put there is not ours");
         std::fs::write(&wrapper, format!("#!/bin/sh\n{APPIMAGE_WRAPPER_MARKER}\n")).unwrap();
@@ -945,10 +945,10 @@ mod tests {
         assert!(t.starts_with(src), "{t}");
         assert!(t.contains("[mcp_servers.solidcraft]") && t.contains(&format!("command = \"{EXE}\"")), "{t}");
         // Stale path, then a user-changed entry.
-        let mut stale = "[mcp_servers.solidcraft]\ncommand = \"/old/solidcraft-cli\"\nargs = [\"mcp\"]\nstartup_timeout_sec = 30\n".to_owned();
+        let mut stale = "[mcp_servers.solidcraft]\ncommand = \"/old/forgia-cli\"\nargs = [\"mcp\"]\nstartup_timeout_sec = 30\n".to_owned();
         assert_eq!(edit_toml(&mut stale, EXE, false, Mode::Add).unwrap(), [("solidcraft", Change::Updated)]);
         assert!(stale.contains("startup_timeout_sec = 30") && stale.contains(EXE), "{stale}");
-        let mut custom = "[mcp_servers.solidcraft]\ncommand = \"/x/solidcraft-cli\"\nargs = [\"mcp\", \"--headless\"]\n".to_owned();
+        let mut custom = "[mcp_servers.solidcraft]\ncommand = \"/x/forgia-cli\"\nargs = [\"mcp\", \"--headless\"]\n".to_owned();
         let before = custom.clone();
         assert_eq!(edit_toml(&mut custom, EXE, false, Mode::Add).unwrap(), [("solidcraft", Change::Custom)]);
         assert_eq!(custom, before);
@@ -960,7 +960,7 @@ mod tests {
 
     #[test]
     fn removing_takes_out_only_our_entries_and_keeps_the_rest() {
-        let src = "{\n  \"mcpServers\": {\n    \"a\": {\"command\": \"x\"},\n    \"solidcraft\": {\"command\": \"/old/solidcraft-cli\", \"args\": [\"mcp\"]},\n    \"solidcraft-live\": {\"command\": \"/old/solidcraft-cli\", \"args\": [\"mcp\", \"--connect\", \"127.0.0.1:7878\"]}\n  },\n  \"k\": 1\n}\n";
+        let src = "{\n  \"mcpServers\": {\n    \"a\": {\"command\": \"x\"},\n    \"solidcraft\": {\"command\": \"/old/forgia-cli\", \"args\": [\"mcp\"]},\n    \"solidcraft-live\": {\"command\": \"/old/forgia-cli\", \"args\": [\"mcp\", \"--connect\", \"127.0.0.1:7878\"]}\n  },\n  \"k\": 1\n}\n";
         let mut t = src.to_owned();
         let c = edit_json(&mut t, Shape::McpServers, EXE, true, Mode::Remove).unwrap();
         assert_eq!(c, [("solidcraft", Change::Removed), ("solidcraft-live", Change::Removed)]);
@@ -977,7 +977,7 @@ mod tests {
         assert_eq!(none.trim_end(), "{\"k\": 1}");
         // TOML.
         let mut toml =
-            "[mcp_servers.other]\ncommand = \"o\"\n\n[mcp_servers.solidcraft]\ncommand = \"/old/solidcraft-cli\"\nargs = [\"mcp\"]\n".to_owned();
+            "[mcp_servers.other]\ncommand = \"o\"\n\n[mcp_servers.solidcraft]\ncommand = \"/old/forgia-cli\"\nargs = [\"mcp\"]\n".to_owned();
         assert_eq!(edit_toml(&mut toml, EXE, false, Mode::Remove).unwrap(), [("solidcraft", Change::Removed)]);
         assert!(toml.contains("[mcp_servers.other]") && !toml.contains("solidcraft"), "{toml}");
     }
@@ -1000,16 +1000,16 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), original);
         let changed_by_client = std::fs::read_to_string(&target.file).unwrap().replace("true", "false");
         std::fs::write(&target.file, &changed_by_client).unwrap();
-        configure_file(&target, "/new/solidcraft-cli", false, false, Mode::Add).unwrap();
+        configure_file(&target, "/new/forgia-cli", false, false, Mode::Add).unwrap();
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), changed_by_client);
         let current = std::fs::read_to_string(&target.file).unwrap();
-        assert!(current.contains("false") && current.contains("/new/solidcraft-cli"));
+        assert!(current.contains("false") && current.contains("/new/forgia-cli"));
         // A no-op or dry run must leave both the file and its backup alone.
-        configure_file(&target, "/new/solidcraft-cli", false, false, Mode::Add).unwrap();
-        configure_file(&target, "/future/solidcraft-cli", false, true, Mode::Add).unwrap();
+        configure_file(&target, "/new/forgia-cli", false, false, Mode::Add).unwrap();
+        configure_file(&target, "/future/forgia-cli", false, true, Mode::Add).unwrap();
         assert_eq!(std::fs::read_to_string(&target.file).unwrap(), current);
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), changed_by_client);
-        configure_file(&target, "/new/solidcraft-cli", false, false, Mode::Remove).unwrap();
+        configure_file(&target, "/new/forgia-cli", false, false, Mode::Remove).unwrap();
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), current);
         assert!(!std::fs::read_to_string(&target.file).unwrap().contains("solidcraft"));
         std::fs::remove_dir_all(dir).unwrap();
@@ -1086,7 +1086,7 @@ mod tests {
         // A second run changes nothing and names nobody.
         assert_eq!(quiet(&env, EXE, false), Quiet::default());
         // An old path is refreshed without being called new.
-        std::fs::write(h.join(".cursor/mcp.json"), t.replace(EXE, "/gone/solidcraft-cli")).unwrap();
+        std::fs::write(h.join(".cursor/mcp.json"), t.replace(EXE, "/gone/forgia-cli")).unwrap();
         assert_eq!(quiet(&env, EXE, false), Quiet::default());
         assert!(std::fs::read_to_string(h.join(".cursor/mcp.json")).unwrap().contains(EXE));
         // Turning it off takes the entries out again.
@@ -1118,7 +1118,7 @@ mod tests {
         assert_eq!(assistants(&env, EXE)[1].state, State::Connected);
         // An old path shows as outdated, and connecting refreshes it.
         let cursor = h.join(".cursor/mcp.json");
-        std::fs::write(&cursor, std::fs::read_to_string(&cursor).unwrap().replace(EXE, "/gone/solidcraft-cli")).unwrap();
+        std::fs::write(&cursor, std::fs::read_to_string(&cursor).unwrap().replace(EXE, "/gone/forgia-cli")).unwrap();
         assert_eq!(assistants(&env, EXE)[0].state, State::Outdated);
         connect(&env, EXE, "cursor", &cursor).unwrap();
         assert_eq!(assistants(&env, EXE)[0].state, State::Connected);

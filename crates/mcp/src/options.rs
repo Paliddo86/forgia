@@ -1,12 +1,12 @@
 //! How the MCP server shapes what its tools return. Off by default: every option keeps the
-//! behaviour the server had before it, except the tool listing of `solidcraft-cli mcp`, which
+//! behaviour the server had before it, except the tool listing of `forgia-cli mcp`, which
 //! lists the core tools unless asked for all of them ([`ALL_TOOLS_FLAG`]). Two places turn an option on: the server's own command
 //! line and environment ([`Options::resolve`]), and, when the server is bridged to the app, the
 //! app's Preferences (AI › MCP agents), which it reports as `mcp.options` ([`Options::from_app`]).
 //! Either one is enough ([`Options::or`]).
 
 /// The environment variable that turns on compact output: `1`, `true`, `yes` or `on`
-/// (`0`, `false`, `no`, `off` or empty: off). `solidcraft-cli mcp --compact` does the same.
+/// (`0`, `false`, `no`, `off` or empty: off). `forgia-cli mcp --compact` does the same.
 pub const COMPACT_ENV: &str = "SOLIDCRAFT_MCP_COMPACT";
 
 /// The command-line flag that turns on compact output.
@@ -19,7 +19,7 @@ pub const COMPACT_FLAG: &str = "--compact";
 pub const STRUCTURED_FLAG: &str = "--structured";
 
 /// The command-line flag that lists every tool, as the server did before `find_commands` and
-/// `call_command`: without it `solidcraft-cli mcp` lists only [`crate::CORE_TOOLS`], which reach
+/// `call_command`: without it `forgia-cli mcp` lists only [`crate::CORE_TOOLS`], which reach
 /// every command, and answers a call to any other tool by name as before.
 pub const ALL_TOOLS_FLAG: &str = "--all-tools";
 
@@ -39,7 +39,7 @@ pub struct Options {
     pub structured: bool,
     /// `tools/list` lists only [`crate::CORE_TOOLS`] (plus [`crate::ASSISTANT_TOOLS`] for external
     /// desktop clients, and plugin tools), and the instructions speak of those; every tool still
-    /// answers when called by name. Off (the library's default, and `solidcraft-cli mcp --all-tools`):
+    /// answers when called by name. Off (the library's default, and `forgia-cli mcp --all-tools`):
     /// every tool is listed.
     pub core_tools: bool,
     /// Set by the in-app Assistant's gated control channel (`mcp.options`): external-only

@@ -1,4 +1,4 @@
-//! `solidcraft-cli check`: Check Drawing (`drawing.check`, #13054) on every drawing of a design, or
+//! `forgia-cli check`: Check Drawing (`drawing.check`, #13054) on every drawing of a design, or
 //! the one `--drawing` names, as one JSON report. The exit is 1 when anything is found, after the
 //! report, as `oracle` fails after its report, so a script or a CI job can stop on it.
 

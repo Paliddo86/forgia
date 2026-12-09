@@ -1,8 +1,8 @@
 # Flatpak manifest for the single-file bundle attached to every GitHub release
-# (solidcraft-<version>-linux-<arch>.flatpak). Build it with packaging/linux/flatpak-bundle.sh.
+# (forgia-<version>-linux-<arch>.flatpak). Build it with packaging/linux/flatpak-bundle.sh.
 # Adapted from PhotoCraft's (storytold/photocraft, Apache-2.0; see ATTRIBUTION.md).
 #
-# It repackages the release's own Linux tarball (solidcraft-<version>-linux-<arch>.tar.gz, built
+# It repackages the release's own Linux tarball (forgia-<version>-linux-<arch>.tar.gz, built
 # on Ubuntu 22.04 by package.sh) instead of compiling Rust inside flatpak-builder: no network
 # during the build, and the same binaries as the AppImage/deb/rpm. The binaries need glibc >= 2.35
 # and load X11, Wayland, xkbcommon and Vulkan at runtime; the freedesktop runtime has all of
@@ -15,7 +15,7 @@ id: io.github.paliddo86.forgia
 runtime: org.freedesktop.Platform
 runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
-command: solidcraft
+command: forgia
 finish-args:
   # Display: Wayland first; X11 only when no Wayland compositor is running.
   - --socket=wayland
@@ -42,15 +42,15 @@ modules:
   - name: solidcraft
     buildsystem: simple
     build-commands:
-      - install -Dm755 bin/solidcraft /app/bin/solidcraft
-      - install -Dm755 bin/solidcraft-cli /app/bin/solidcraft-cli
+      - install -Dm755 bin/forgia /app/bin/forgia
+      - install -Dm755 bin/forgia-cli /app/bin/forgia-cli
       - install -Dm644 share/applications/io.github.paliddo86.forgia.desktop /app/share/applications/io.github.paliddo86.forgia.desktop
       # solidcraft:// links (hidden entry; Flatpak exports it with the app id prefix it already has).
       - install -Dm644 share/applications/io.github.paliddo86.forgia.workshop-links.desktop /app/share/applications/io.github.paliddo86.forgia.workshop-links.desktop
       - install -Dm644 share/mime/packages/io.github.paliddo86.forgia.xml /app/share/mime/packages/io.github.paliddo86.forgia.xml
       # Already has the release's version and date substituted by package.sh.
       - install -Dm644 share/metainfo/io.github.paliddo86.forgia.metainfo.xml /app/share/metainfo/io.github.paliddo86.forgia.metainfo.xml
-      - mkdir -p /app/share/icons /app/share/doc && cp -R share/icons/hicolor /app/share/icons/ && cp -R share/doc/solidcraft /app/share/doc/
+      - mkdir -p /app/share/icons /app/share/doc && cp -R share/icons/hicolor /app/share/icons/ && cp -R share/doc/forgia /app/share/doc/
     sources:
       - type: dir
         path: stage

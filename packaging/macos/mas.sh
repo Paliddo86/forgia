@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build and package SolidCraft for the Mac App Store (issue #26091; .github/workflows/mas-build.yml):
+# Build and package Forgia for the Mac App Store (issue #26091; .github/workflows/mas-build.yml):
 #
-#   $DIST/solidcraft-<version>-mas.pkg    SolidCraft.app built with the `mas` feature (no updater),
+#   $DIST/forgia-<version>-mas.pkg        Forgia.app built with the `mas` feature (no updater),
 #                                         sandboxed, signed for the store, in an installer package
 #                                         signed for the store
 #
@@ -12,7 +12,7 @@
 # --build-only  build just that target (aarch64-apple-darwin or x86_64-apple-darwin) and stop, so
 #               the workflow can build the two halves of the universal app on separate runners
 # --adhoc       no store certificates: sign ad-hoc with the sandbox entitlements and stop at the app
-#               ($DIST/solidcraft-<version>-mas-adhoc.zip), to try the sandboxed app on a Mac
+#               ($DIST/forgia-<version>-mas-adhoc.zip), to try the sandboxed app on a Mac
 # --upload      validate the package with App Store Connect and upload it (it lands in TestFlight)
 #
 # Store signing reads from the environment (packaging/macos/mas-signing.sh --setup sets them):
@@ -63,7 +63,7 @@ if [ -n "$BUILD_ONLY" ]; then
     aarch64-apple-darwin | x86_64-apple-darwin) ;;
     *) echo "unknown --build-only target $BUILD_ONLY" >&2; exit 2 ;;
   esac
-  echo "==> SolidCraft $VERSION for the Mac App Store ($BUILD_ONLY, build only)"
+  echo "==> $PRODUCT_NAME $VERSION for the Mac App Store ($BUILD_ONLY, build only)"
   build "$BUILD_ONLY"
   exit 0
 fi
@@ -85,32 +85,32 @@ TARGETS=(aarch64-apple-darwin x86_64-apple-darwin)
 SHORT_VERSION="${VERSION%%-*}"
 BUILD_NUMBER="${MAS_BUILD_NUMBER:-1}"
 WORK="$CARGO_TARGET_DIR/mas-package"
-APP="$WORK/SolidCraft.app"
-PKG="$DIST/solidcraft-$VERSION-mas.pkg"
-ADHOC_ZIP="$DIST/solidcraft-$VERSION-mas-adhoc.zip"
+APP="$WORK/$PRODUCT_NAME.app"
+PKG="$DIST/$FILE_STEM-$VERSION-mas.pkg"
+ADHOC_ZIP="$DIST/$FILE_STEM-$VERSION-mas-adhoc.zip"
 
-echo "==> SolidCraft $VERSION for the Mac App Store (build $BUILD_NUMBER)"
+echo "==> $PRODUCT_NAME $VERSION for the Mac App Store (build $BUILD_NUMBER)"
 if [ "$SKIP_BUILD" = 0 ]; then build "${TARGETS[@]}"; fi
 
 rm -rf "$WORK"
 mkdir -p "$WORK/bin" "$DIST"
 EXTENSIONS=(thumbnail preview)
-for bin in solidcraft solidcraft-cli-bundle solidcraft-thumbnail-extension solidcraft-preview-extension; do
+for bin in "$BIN_NAME" "$CLI_NAME-bundle" "$FILE_STEM-thumbnail-extension" "$FILE_STEM-preview-extension"; do
   inputs=()
   for t in "${TARGETS[@]}"; do inputs+=("$CARGO_TARGET_DIR/$t/release/$bin"); done
   # lipo skips a missing input without an error, which would ship a one-architecture app.
   for i in "${inputs[@]}"; do test -s "$i" || { echo "missing $i" >&2; exit 1; }; done
   lipo -create -output "$WORK/bin/$bin" "${inputs[@]}"
 done
-strip "$WORK/bin/solidcraft"
+strip "$WORK/bin/$BIN_NAME"
 
-# ---- SolidCraft.app, laid out as package.sh lays out the DMG's ---------------------------------
+# ---- Forgia.app, laid out as package.sh lays out the DMG's -------------------------------------
 echo "==> assembling $APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Licenses"
-cp "$WORK/bin/solidcraft" "$APP/Contents/MacOS/SolidCraft"
-cp "$WORK/bin/solidcraft-cli-bundle" "$APP/Contents/MacOS/solidcraft-cli"
+cp "$WORK/bin/$BIN_NAME" "$APP/Contents/MacOS/$PRODUCT_NAME"
+cp "$WORK/bin/$CLI_NAME-bundle" "$APP/Contents/MacOS/$CLI_NAME"
 cp "$ROOT/assets/icons/app/macos/exports/Assets.car" "$APP/Contents/Resources/Assets.car"
-cp "$ROOT/assets/icons/app/macos/exports/icon.icns" "$APP/Contents/Resources/SolidCraft.icns"
+cp "$ROOT/assets/icons/app/macos/exports/icon.icns" "$APP/Contents/Resources/$PRODUCT_NAME.icns"
 # The file types' document icons (CFBundleTypeIconFile and UTTypeIconFile in Info.plist).
 for kind in part:Part assembly:Assembly drawing:Drawing drawing-template:DrawingTemplate; do
   cp "$ROOT/assets/icons/documents/macos/exports/${kind%%:*}.icns" "$APP/Contents/Resources/${kind#*:}.icns"
@@ -126,14 +126,14 @@ plutil -lint "$PLIST"
 printf 'APPL????' >"$APP/Contents/PkgInfo"
 for ext in "${EXTENSIONS[@]}"; do
   name="$(tr '[:lower:]' '[:upper:]' <<<"${ext:0:1}")${ext:1}"
-  appex="$APP/Contents/PlugIns/SolidCraft$name.appex"
+  appex="$APP/Contents/PlugIns/$PRODUCT_NAME$name.appex"
   mkdir -p "$appex/Contents/MacOS"
   # App Store Connect requires an extension's CFBundleExecutable to match its bundle directory
   # name minus ".appex" (validation 409 on the first upload), so the store build names it that way.
-  cp "$WORK/bin/solidcraft-$ext-extension" "$appex/Contents/MacOS/SolidCraft$name"
+  cp "$WORK/bin/$FILE_STEM-$ext-extension" "$appex/Contents/MacOS/$PRODUCT_NAME$name"
   sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHORT_VERSION@/$SHORT_VERSION/g" \
     "$ROOT/assets/platforms/macos/${name}Extension.Info.plist.in" >"$appex/Contents/Info.plist"
-  /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable SolidCraft$name" "$appex/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $PRODUCT_NAME$name" "$appex/Contents/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$appex/Contents/Info.plist"
   plutil -lint "$appex/Contents/Info.plist"
 done
@@ -165,10 +165,10 @@ embed_profile() {
 }
 
 # Nested code first: the bundle signature refuses an unsigned helper.
-sign "$APP/Contents/MacOS/solidcraft-cli" "$SCRIPT_DIR/mas-helper-entitlements.plist" "$MACOS_BUNDLE_ID.cli"
+sign "$APP/Contents/MacOS/$CLI_NAME" "$SCRIPT_DIR/mas-helper-entitlements.plist" "$MACOS_BUNDLE_ID.cli"
 for ext in "${EXTENSIONS[@]}"; do
   name="$(tr '[:lower:]' '[:upper:]' <<<"${ext:0:1}")${ext:1}"
-  appex="$APP/Contents/PlugIns/SolidCraft$name.appex"
+  appex="$APP/Contents/PlugIns/$PRODUCT_NAME$name.appex"
   embed_profile "$appex" "$MACOS_BUNDLE_ID.$ext"
   entitlements_for "$MACOS_BUNDLE_ID.$ext" "$SCRIPT_DIR/quicklook-entitlements.plist" "$WORK/$ext.entitlements"
   sign "$appex" "$WORK/$ext.entitlements"
@@ -178,13 +178,13 @@ entitlements_for "$MACOS_BUNDLE_ID" "$SCRIPT_DIR/mas-entitlements.plist" "$WORK/
 sign "$APP" "$WORK/app.entitlements"
 codesign --verify --strict --deep --verbose=2 "$APP"
 # Every executable must carry the sandbox, or App Store Connect refuses the build.
-for code in "$APP" "$APP/Contents/MacOS/solidcraft-cli" "$APP"/Contents/PlugIns/*.appex; do
+for code in "$APP" "$APP/Contents/MacOS/$CLI_NAME" "$APP"/Contents/PlugIns/*.appex; do
   info="$(codesign --display --entitlements - --xml "$code" 2>/dev/null)"
   grep -q 'com.apple.security.app-sandbox' <<<"$info" || { echo "$code is not sandboxed" >&2; exit 1; }
 done
 # A store-signed app (distribution certificate + App Store profile) can't launch outside the store:
 # macOS kills it on start (exit 137). Only the ad-hoc build is run as a smoke test.
-if [ "$ADHOC" = 1 ]; then "$APP/Contents/MacOS/SolidCraft" --version; fi
+if [ "$ADHOC" = 1 ]; then "$APP/Contents/MacOS/$PRODUCT_NAME" --version; fi
 
 if [ "$ADHOC" = 1 ]; then
   rm -f "$ADHOC_ZIP"

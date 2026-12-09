@@ -1,13 +1,13 @@
-# solidcraft:// links only (a Workshop page's Open in SolidCraft button, docs/workshop-links.md).
+# solidcraft:// links only (a Workshop page's Open in Forgia button, docs/workshop-links.md).
 # Hidden from menus; the visible entry, io.github.paliddo86.forgia.desktop, opens files as before.
 # The link is the one argument the app reads after --open-url; it looks the item up in the signed
 # Workshop index and asks before it opens or installs anything.
 [Desktop Entry]
 Type=Application
-Name=SolidCraft
-Comment=Opens Workshop links in SolidCraft
-Exec=solidcraft --open-url %u
-TryExec=solidcraft
+Name=Forgia
+Comment=Opens Workshop links in Forgia
+Exec=forgia --open-url %u
+TryExec=forgia
 Icon=io.github.paliddo86.forgia
 Terminal=false
 NoDisplay=true

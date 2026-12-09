@@ -1,4 +1,4 @@
-"""A minimal MCP client over stdio to ``solidcraft-cli mcp --structured``.
+"""A minimal MCP client over stdio to ``forgia-cli mcp --structured``.
 
 One JSON-RPC message per line. ``--structured`` makes every tool result carry its reply as data
 (``structuredContent: {"result", "notes"?}``), so nothing here parses text."""
@@ -28,7 +28,7 @@ def _version_tuple(text: str) -> tuple[int, int] | None:
 
 
 def path_cli_ok(path: str, version: str) -> tuple[bool, str]:
-    """Whether a ``solidcraft-cli`` found on PATH may stand in for this package's own version:
+    """Whether a ``forgia-cli`` found on PATH may stand in for this package's own version:
     it must start and be the same minor version or newer. Returns (usable, why not)."""
     try:
         r = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=30, check=False)
@@ -44,7 +44,7 @@ def path_cli_ok(path: str, version: str) -> tuple[bool, str]:
 
 
 def locate_cli() -> tuple[str, str]:
-    """``(path, where it came from)`` of the ``solidcraft-cli`` to run: ``$SOLIDCRAFT_CLI``, one
+    """``(path, where it came from)`` of the ``forgia-cli`` to run: ``$SOLIDCRAFT_CLI``, one
     bundled in the package, the one downloaded earlier for this version, one on ``PATH`` of the same
     minor version or newer, then a download of this version's own (``_download``)."""
     env = os.environ.get("SOLIDCRAFT_CLI")
@@ -58,16 +58,16 @@ def locate_cli() -> tuple[str, str]:
     if cached:
         return cached, "downloaded for this version"
     skipped = ""
-    found = shutil.which("solidcraft-cli")
+    found = shutil.which("forgia-cli")
     if found:
         ok, skipped = path_cli_ok(found, version)
         if ok:
             return found, "found on PATH"
     if not version:
-        raise SolidCraftError(f"solidcraft-cli not found; {skipped + '; ' if skipped else ''}{_download.HINT}")
+        raise SolidCraftError(f"forgia-cli not found; {skipped + '; ' if skipped else ''}{_download.HINT}")
     if _download.disabled():
         raise SolidCraftError(
-            f"solidcraft-cli not found and SOLIDCRAFT_NO_DOWNLOAD is set; {skipped + '; ' if skipped else ''}{_download.HINT}"
+            f"forgia-cli not found and SOLIDCRAFT_NO_DOWNLOAD is set; {skipped + '; ' if skipped else ''}{_download.HINT}"
         )
     try:
         return _download.download(version), "downloaded for this version"
@@ -76,12 +76,12 @@ def locate_cli() -> tuple[str, str]:
 
 
 def find_cli() -> str:
-    """The ``solidcraft-cli`` to run (``locate_cli``'s order); may download it the first time."""
+    """The ``forgia-cli`` to run (``locate_cli``'s order); may download it the first time."""
     return locate_cli()[0]
 
 
 class Client:
-    """One ``solidcraft-cli mcp`` process and its MCP session."""
+    """One ``forgia-cli mcp`` process and its MCP session."""
 
     def __init__(self, args: Sequence[str], cli: str | None = None) -> None:
         argv = [cli or find_cli(), "mcp", "--structured", *args]
@@ -129,8 +129,8 @@ class Client:
         r = self._rpc("tools/call", {"name": name, "arguments": arguments})
         if "structuredContent" not in r and not r.get("isError"):
             raise SolidCraftError(
-                f"solidcraft-cli {self.server_version} sends no structured results (`mcp --structured` needs a newer SolidCraft); "
-                "set SOLIDCRAFT_CLI to a newer solidcraft-cli"
+                f"forgia-cli {self.server_version} sends no structured results (`mcp --structured` needs a newer Forgia); "
+                "set SOLIDCRAFT_CLI to a newer forgia-cli"
             )
         data = r.get("structuredContent") or {}
         result = data.get("result")

@@ -1,5 +1,5 @@
 //! A design's history as a command script (#886): `timeline.export_script` writes the steps
-//! that rebuild the design (`solidcraft-cli eval` / `run` replay them), and `timeline.add`
+//! that rebuild the design (`forgia-cli eval` / `run` replay them), and `timeline.add`
 //! appends one recorded feature, as the design file holds it, so every feature kind replays
 //! exactly: same ids, names, parameter names and stored edge and face names. Trimming the
 //! script after a step gives the design as it was at that step.
@@ -36,7 +36,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&EXPORT_SCRIPT_CONTRACT)
         .output(output_schema_for::<ExportScriptResult>)
         .params(
-        "path?: write the script to this file → script: {commands: [...]} that rebuilds the design (solidcraft-cli eval/run), \
+        "path?: write the script to this file → script: {commands: [...]} that rebuilds the design (forgia-cli eval/run), \
          steps, path (as given), absolute_path (with path: the file written as an absolute path, left out when it can't be worked out), bytes (with path: the size of the file written), omitted: what the script leaves out (appearances, folders, views, configurations a replay cannot rebuild, print-face assignments); components and assemblies \
          are not supported yet",
     ),
@@ -210,7 +210,7 @@ fn export_script(s: &mut Session, p: &Value) -> Result<Value> {
         about: ScriptAbout {
             design: s.doc.name.clone(),
             format: solidcraft_doc::format::format_string(solidcraft_doc::format::FORMAT),
-            replay: "solidcraft-cli eval script.json (timeline.add steps need a build that reads this design format)".into(),
+            replay: "forgia-cli eval script.json (timeline.add steps need a build that reads this design format)".into(),
             version: env!("CARGO_PKG_VERSION").into(),
         },
         commands,

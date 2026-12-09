@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("cargo:rustc-link-arg-bins=/STACK:8388608");
         // OpenGL loads when the window first calls it, not when the program starts: Windows
         // Server Core has no opengl32.dll (it has every other library the app imports), and
-        // `solidcraft-cli.exe` starts this program as the CLI there (src/cli_console.rs). The CLI
+        // `forgia-cli.exe` starts this program as the CLI there (src/cli_console.rs). The CLI
         // never calls OpenGL: its headless devices use D3D12 or Vulkan (viewport-gpu `select`).
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:opengl32.dll");
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
@@ -26,7 +26,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rc = out.join("solidcraft.rc");
     let icon_line = format!("1 ICON \"{}\"\n", copy.display().to_string().replace('\\', "/"));
     std::fs::write(&rc, format!("{icon_line}{}", version_resource(&std::env::var("CARGO_PKG_VERSION")?)))?;
-    embed_resource::compile_for(&rc, ["solidcraft"], embed_resource::NONE).manifest_required()?;
+    // The programs this resource goes into: the app's one bin, `forgia` (apps/solidcraft/Cargo.toml).
+    embed_resource::compile_for(&rc, ["forgia"], embed_resource::NONE).manifest_required()?;
     Ok(())
 }
 
@@ -39,6 +40,6 @@ fn version_resource(version: &str) -> String {
     let mut next = || numbers.next().unwrap_or(0);
     let (major, minor, patch) = (next(), next(), next());
     format!(
-        "1 VERSIONINFO\nFILEVERSION {major},{minor},{patch},0\nPRODUCTVERSION {major},{minor},{patch},0\nFILEOS 0x40004\nFILETYPE 0x1\n{{\nBLOCK \"StringFileInfo\"\n{{\nBLOCK \"040904B0\"\n{{\nVALUE \"CompanyName\", \"SolidCraft contributors\"\nVALUE \"FileDescription\", \"SolidCraft, parametric 3D CAD\"\nVALUE \"FileVersion\", \"{version}\"\nVALUE \"InternalName\", \"solidcraft\"\nVALUE \"OriginalFilename\", \"solidcraft.exe\"\nVALUE \"ProductName\", \"SolidCraft\"\nVALUE \"ProductVersion\", \"{version}\"\n}}\n}}\nBLOCK \"VarFileInfo\"\n{{\nVALUE \"Translation\", 0x0409, 1200\n}}\n}}\n"
+        "1 VERSIONINFO\nFILEVERSION {major},{minor},{patch},0\nPRODUCTVERSION {major},{minor},{patch},0\nFILEOS 0x40004\nFILETYPE 0x1\n{{\nBLOCK \"StringFileInfo\"\n{{\nBLOCK \"040904B0\"\n{{\nVALUE \"CompanyName\", \"Forgia contributors\"\nVALUE \"FileDescription\", \"Forgia, parametric 3D CAD\"\nVALUE \"FileVersion\", \"{version}\"\nVALUE \"InternalName\", \"forgia\"\nVALUE \"OriginalFilename\", \"forgia.exe\"\nVALUE \"ProductName\", \"Forgia\"\nVALUE \"ProductVersion\", \"{version}\"\n}}\n}}\nBLOCK \"VarFileInfo\"\n{{\nVALUE \"Translation\", 0x0409, 1200\n}}\n}}\n"
     )
 }

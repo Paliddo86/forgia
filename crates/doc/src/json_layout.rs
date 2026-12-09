@@ -8,7 +8,7 @@
 //! back as the same design and saving it again gives the same bytes.
 //!
 //! [`compact`] takes that whitespace out again, so `pretty(&compact(text))` lays out any JSON text
-//! the same way, whatever layout it was saved in (`solidcraft-cli textconv` uses it for `git diff`).
+//! the same way, whatever layout it was saved in (`forgia-cli textconv` uses it for `git diff`).
 
 /// The most numbers a list may hold and still stay on one line. A longer list keeps one number a
 /// line, so changing one of its numbers still changes one line.

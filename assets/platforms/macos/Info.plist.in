@@ -7,11 +7,11 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>SolidCraft</string>
+  <string>Forgia</string>
   <key>CFBundleName</key>
-  <string>SolidCraft</string>
+  <string>Forgia</string>
   <key>CFBundleExecutable</key>
-  <string>SolidCraft</string>
+  <string>Forgia</string>
   <key>CFBundleIdentifier</key>
   <string>io.github.paliddo86.forgia</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -27,9 +27,9 @@
   <key>SolidCraftVersion</key>
   <string>@VERSION@</string>
   <key>CFBundleIconFile</key>
-  <string>SolidCraft</string>
+  <string>Forgia</string>
   <key>CFBundleIconName</key>
-  <string>SolidCraft</string>
+  <string>Forgia</string>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.graphics-design</string>
   <!-- Must match MACOSX_DEPLOYMENT_TARGET in package.sh. -->
@@ -58,7 +58,7 @@
   <array>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>SolidCraft design</string>
+      <string>Forgia design</string>
       <key>CFBundleTypeExtensions</key>
       <!-- solidcraft: designs saved before .sc (compatibility shim, docs/compatibility.md). -->
       <array><string>sc</string><string>solidcraft</string></array>
@@ -73,7 +73,7 @@
          own document icon (assets/icons/documents). -->
     <dict>
       <key>CFBundleTypeName</key>
-      <string>SolidCraft Part</string>
+      <string>Forgia Part</string>
       <key>CFBundleTypeExtensions</key>
       <array><string>scprt</string></array>
       <key>CFBundleTypeIconFile</key>
@@ -87,7 +87,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>SolidCraft Assembly</string>
+      <string>Forgia Assembly</string>
       <key>CFBundleTypeExtensions</key>
       <array><string>scasm</string></array>
       <key>CFBundleTypeIconFile</key>
@@ -101,7 +101,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>SolidCraft Drawing</string>
+      <string>Forgia Drawing</string>
       <key>CFBundleTypeExtensions</key>
       <array><string>scdwg</string></array>
       <key>CFBundleTypeIconFile</key>
@@ -115,7 +115,7 @@
     </dict>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>SolidCraft Drawing Template</string>
+      <string>Forgia Drawing Template</string>
       <key>CFBundleTypeExtensions</key>
       <array><string>scdwgt</string></array>
       <key>CFBundleTypeIconFile</key>
@@ -147,7 +147,7 @@
       <key>UTTypeIdentifier</key>
       <string>io.github.paliddo86.forgia.design</string>
       <key>UTTypeDescription</key>
-      <string>SolidCraft design</string>
+      <string>Forgia design</string>
       <key>UTTypeConformsTo</key>
       <array><string>public.data</string><string>public.content</string></array>
       <key>UTTypeTagSpecification</key>
@@ -162,7 +162,7 @@
       <key>UTTypeIdentifier</key>
       <string>io.github.paliddo86.forgia.part</string>
       <key>UTTypeDescription</key>
-      <string>SolidCraft Part</string>
+      <string>Forgia Part</string>
       <key>UTTypeIconFile</key>
       <string>Part</string>
       <key>UTTypeConformsTo</key>
@@ -179,7 +179,7 @@
       <key>UTTypeIdentifier</key>
       <string>io.github.paliddo86.forgia.assembly</string>
       <key>UTTypeDescription</key>
-      <string>SolidCraft Assembly</string>
+      <string>Forgia Assembly</string>
       <key>UTTypeIconFile</key>
       <string>Assembly</string>
       <key>UTTypeConformsTo</key>
@@ -196,7 +196,7 @@
       <key>UTTypeIdentifier</key>
       <string>io.github.paliddo86.forgia.drawing</string>
       <key>UTTypeDescription</key>
-      <string>SolidCraft Drawing</string>
+      <string>Forgia Drawing</string>
       <key>UTTypeIconFile</key>
       <string>Drawing</string>
       <key>UTTypeConformsTo</key>
@@ -213,7 +213,7 @@
       <key>UTTypeIdentifier</key>
       <string>io.github.paliddo86.forgia.drawing-template</string>
       <key>UTTypeDescription</key>
-      <string>SolidCraft Drawing Template</string>
+      <string>Forgia Drawing Template</string>
       <key>UTTypeIconFile</key>
       <string>DrawingTemplate</string>
       <key>UTTypeConformsTo</key>

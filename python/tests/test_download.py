@@ -76,7 +76,7 @@ def test_a_matching_download_runs_and_is_cached(tmp_path):
     r = run(["--version"], env)
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines()[0] == '["downloaded", "--version"]'
-    assert f"downloading solidcraft-cli {VERSION}" in r.stderr
+    assert f"downloading forgia-cli {VERSION}" in r.stderr
     assert cache_file(tmp_path).is_file()
     # Next time from the cache: no download line, and the release folder is not needed.
     for f in folder.iterdir():
@@ -114,7 +114,7 @@ def test_offline_is_a_clear_error(tmp_path):
         port = s.getsockname()[1]
     r = run(["--version"], env_for(tmp_path, f"http://127.0.0.1:{port}/v{VERSION}"))
     assert r.returncode == 1
-    assert f"cannot download solidcraft-cli {VERSION}" in r.stderr
+    assert f"cannot download forgia-cli {VERSION}" in r.stderr
     assert "SOLIDCRAFT_CLI" in r.stderr and "Traceback" not in r.stderr
 
 
@@ -128,8 +128,8 @@ def test_no_download_turns_it_off(tmp_path):
 def path_cli(tmp_path: Path, version: str) -> None:
     bin_dir = tmp_path / "empty-bin"
     bin_dir.mkdir(exist_ok=True)
-    p = bin_dir / "solidcraft-cli"
-    p.write_text(f'#!{sys.executable}\nimport sys\nprint("solidcraft-cli {version}" if sys.argv[1:] == ["--version"] else "path-cli")\n')
+    p = bin_dir / "forgia-cli"
+    p.write_text(f'#!{sys.executable}\nimport sys\nprint("forgia-cli {version}" if sys.argv[1:] == ["--version"] else "path-cli")\n')
     p.chmod(0o755)
 
 

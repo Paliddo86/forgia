@@ -1,4 +1,4 @@
-//! The `solidcraft-cli` program: the CLI in [`solidcraft_cli::run`].
+//! The `forgia-cli` program: the CLI in [`solidcraft_cli::run`].
 //!
 //! Kept to this one line because the same code also runs from the desktop app on macOS, where the
 //! app bundle ships one engine binary under two names (packaging/macos/package.sh).

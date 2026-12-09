@@ -97,7 +97,7 @@ fn a_design_naming_a_sketch_and_its_extrude_alike_replays_from_its_script() {
     let dir = std::env::temp_dir().join(format!("solidcraft-shared-names-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let cli = |args: &[&std::ffi::OsStr]| {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_solidcraft-cli")).args(args).output().unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_forgia-cli")).args(args).output().unwrap();
         assert!(
             out.status.success(),
             "{}: {}",
@@ -143,7 +143,7 @@ fn script_export_warns_about_omitted_print_faces_on_stderr() {
     let native = std::fs::read(&saved).unwrap();
 
     for to_file in [false, true] {
-        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"));
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_forgia-cli"));
         cmd.arg("script").arg(&saved);
         if to_file {
             cmd.arg("--out").arg(&exported);
@@ -184,7 +184,7 @@ fn script_refuses_a_second_file_and_options_it_does_not_take() {
         (&["--oot", "block.json"][..], "script doesn't take --oot"),
         (&["--out"][..], "script: --out needs a value"),
     ] {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"))
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_forgia-cli"))
             .arg("script")
             .arg(&saved)
             .args(extra)
@@ -210,7 +210,7 @@ fn a_design_with_an_imported_step_part_replays_from_its_script() {
     let dir = std::env::temp_dir().join(format!("solidcraft-imported-script-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let cli = |args: &[&std::ffi::OsStr]| {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_solidcraft-cli")).current_dir(&dir).args(args).output().unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_forgia-cli")).current_dir(&dir).args(args).output().unwrap();
         assert!(
             out.status.success(),
             "{}: {}",

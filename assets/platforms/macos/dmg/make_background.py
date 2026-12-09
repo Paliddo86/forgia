@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw the SolidCraft disk image window background (background.tiff).
+"""Draw the Forgia disk image window background (background.tiff).
 
 A blueprint sheet: deep blue with a drafting grid, a double border with ticks, a circle round each
 icon, dash-dot centre lines, a leader arrow from the app to Applications and a small title block.
@@ -114,7 +114,7 @@ def draw_sheet():
         d.line([(px(t), px(H - 15)), (px(t), px(H - 10))], fill=(*LINE, 255), width=px(0.8))
 
     # Title, top left. The left icon's centre line sits to its right and starts below it.
-    text(d, (30, 24), "SolidCraft", sans(20, 600), (*LINE, 255))
+    text(d, (30, 24), "Forgia", sans(20, 600), (*LINE, 255))
     text(d, (31, 49), "PARAMETRIC 3D CAD", mono(7), (*PALE, 255), tracking=0.9)
 
     # A circle round each icon, with centre lines that stop short of circles, plates and text.

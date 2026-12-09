@@ -19,9 +19,9 @@
 # launcher that manages AppImages (Gear Lever, AppImageLauncher) started it: it sets
 # DESKTOPINTEGRATION and owns the menu entry.
 #
-# The same step puts `solidcraft-cli` on PATH: a small wrapper script in ~/.local/bin that starts this
+# The same step puts `forgia-cli` on PATH: a small wrapper script in ~/.local/bin that starts this
 # AppImage in command-line mode (SOLIDCRAFT_APPIMAGE_CLI=1 makes AppRun run the bundled
-# solidcraft-cli), so MCP clients and shells find it by name. It is rewritten when the AppImage
+# forgia-cli), so MCP clients and shells find it by name. It is rewritten when the AppImage
 # runs from a new place; while the AppImage it names is gone it prints one line saying so (exit 127).
 # A file there that this script did not write is never touched. The same opt-outs apply.
 
@@ -31,7 +31,7 @@ APPDIR="$(dirname "$(readlink -f "$0")")"
 DESK_ID=io.github.paliddo86.forgia
 # The hidden entry that handles solidcraft:// links (Workshop links, docs/workshop-links.md).
 HANDLER_ID=io.github.paliddo86.forgia.workshop-links
-CLI_MARKER="# solidcraft-cli wrapper written by the SolidCraft AppImage"
+CLI_MARKER="# forgia-cli wrapper written by the Forgia AppImage"
 # Marks a .desktop entry this script wrote. An entry without it is the user's
 # (hand-edited, or written by an older release) and is never overwritten (#9679).
 DESK_MARKER="X-SolidCraft-Generated=true"
@@ -42,19 +42,19 @@ OLD_DESK_IDS="io.tangencylabs.solidcraft ai.storyteller.solidcraft"
 # The wrapper in ~/.local/bin: $1 is the AppImage's path, $2 the home folder.
 install_cli() {
   bin="${XDG_BIN_HOME:-$2/.local/bin}"
-  wrapper="$bin/solidcraft-cli"
+  wrapper="$bin/forgia-cli"
   # Anything there that is not our wrapper (a file, a link, a directory) is the user's.
   if [ -e "$wrapper" ] || [ -L "$wrapper" ]; then
     [ -f "$wrapper" ] && [ ! -L "$wrapper" ] && grep -qF "$CLI_MARKER" "$wrapper" 2>/dev/null || return 0
   fi
   mkdir -p "$bin" 2>/dev/null || return 0
-  tmp="$bin/.solidcraft-cli.tmp.$$"
+  tmp="$bin/.forgia-cli.tmp.$$"
   # The AppImage can be moved or deleted after this is written: then the wrapper says so in one
   # line instead of the shell's "exec: ...: not found". Running the AppImage from its new place
   # rewrites the wrapper with that path (integrate, on every launch). The $ in the single-quoted
   # text are the wrapper's own, expanded when it runs.
   # shellcheck disable=SC2016
-  printf '#!/bin/sh\n%s\napp="%s"\nif [ ! -f "$app" ]; then\n  echo "solidcraft-cli: the SolidCraft AppImage this command starts is no longer at $app; open SolidCraft once from where it is now to update this command, or delete $0" >&2\n  exit 127\nfi\nSOLIDCRAFT_APPIMAGE_CLI=1 exec "$app" "$@"\n' "$CLI_MARKER" "$1" >"$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
+  printf '#!/bin/sh\n%s\napp="%s"\nif [ ! -f "$app" ]; then\n  echo "forgia-cli: the Forgia AppImage this command starts is no longer at $app; open Forgia once from where it is now to update this command, or delete $0" >&2\n  exit 127\nfi\nSOLIDCRAFT_APPIMAGE_CLI=1 exec "$app" "$@"\n' "$CLI_MARKER" "$1" >"$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
   chmod 755 "$tmp" 2>/dev/null
   if cmp -s "$tmp" "$wrapper" 2>/dev/null; then
     rm -f "$tmp"
@@ -196,8 +196,8 @@ integrate() {
 # Started through the wrapper `integrate` installs: the command-line tool, with no integration.
 if [ "${SOLIDCRAFT_APPIMAGE_CLI:-}" = 1 ]; then
   unset SOLIDCRAFT_APPIMAGE_CLI
-  exec "$APPDIR/usr/bin/solidcraft-cli" "$@"
+  exec "$APPDIR/usr/bin/forgia-cli" "$@"
 fi
 
 integrate
-exec "$APPDIR/usr/bin/solidcraft" "$@"
+exec "$APPDIR/usr/bin/forgia" "$@"

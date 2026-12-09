@@ -16,10 +16,10 @@
 #   Windows x64, x86, arm64 .msi and a portable .zip                               packaging/windows
 #   Web                     a .zip of the static site                              packaging/web
 #   Python                  the client's wheel (python/, no binary) and each platform's released
-#                           solidcraft-cli alone, which the client downloads        packaging/python
+#                           forgia-cli alone, which the client downloads           packaging/python
 #
 # The main installers are also attached without the version in their names
-# (solidcraft-windows-x64.msi, solidcraft-linux-x86_64.AppImage, ...) so that
+# (forgia-windows-x64.msi, forgia-linux-x86_64.AppImage, ...) so that
 # releases/latest/download/<name> links in the README keep working across releases.
 #
 # A dry run: dispatch with draft=false (the default). Only the release branch may create drafts.
@@ -114,7 +114,7 @@ jobs:
           fi
           case "$VERSION" in *-*) pre=true ;; *) pre=false ;; esac
           { echo "version=$VERSION"; echo "date=$(date -u +%Y-%m-%d)"; echo "prerelease=$pre"; } >>"$GITHUB_OUTPUT"
-          echo "### SolidCraft v$VERSION (\`${GITHUB_SHA::9}\`)" >>"$GITHUB_STEP_SUMMARY"
+          echo "### Forgia v$VERSION (\`${GITHUB_SHA::9}\`)" >>"$GITHUB_STEP_SUMMARY"
 
   linux:
     name: Linux ${{ matrix.arch }}
@@ -150,11 +150,11 @@ jobs:
       - name: Check the packages
         run: |
           dpkg-deb --info dist/release/*.deb
-          dpkg-deb --contents dist/release/*.deb | grep -E 'usr/bin/solidcraft$|usr/bin/solidcraft-cli$|metainfo|applications|THIRD-PARTY-LICENSES.txt'
+          dpkg-deb --contents dist/release/*.deb | grep -E 'usr/bin/forgia$|usr/bin/forgia-cli$|metainfo|applications|THIRD-PARTY-LICENSES.txt'
           rpm -qip dist/release/*.rpm
-          rpm -qlp dist/release/*.rpm | grep -E '/usr/bin/solidcraft$|THIRD-PARTY-LICENSES.txt'
-          tar -tzf dist/release/solidcraft-[0-9]*-linux-*.tar.gz | grep -E '/bin/solidcraft$|THIRD-PARTY-LICENSES.txt'
-          ldd target/release/solidcraft
+          rpm -qlp dist/release/*.rpm | grep -E '/usr/bin/forgia$|THIRD-PARTY-LICENSES.txt'
+          tar -tzf dist/release/forgia-[0-9]*-linux-*.tar.gz | grep -E '/bin/forgia$|THIRD-PARTY-LICENSES.txt'
+          ldd target/release/forgia
           for appimage in dist/release/*.AppImage; do
             chmod +x "$appimage"
             APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --version
@@ -199,7 +199,7 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
       - name: Build the Flatpak bundle
-        run: packaging/linux/flatpak-bundle.sh "dist/linux/solidcraft-$SOLIDCRAFT_VERSION-linux-${{ matrix.arch }}.tar.gz"
+        run: packaging/linux/flatpak-bundle.sh "dist/linux/forgia-$SOLIDCRAFT_VERSION-linux-${{ matrix.arch }}.tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-flatpak-${{ matrix.arch }}
@@ -229,7 +229,7 @@ jobs:
       # The Craft apps' shared Arch packaging (storytold/craft-common-actions, MIT OR Apache-2.0):
       # makepkg in an archlinux:base-devel container. The package is named after the tarball's
       # .desktop file (io.github.paliddo86.forgia) and written as
-      # dist/release/solidcraft-<version>-linux-<arch>.pkg.tar.zst.
+      # dist/release/forgia-<version>-linux-<arch>.pkg.tar.zst.
       # An Arch version can't hold a hyphen, and the action reads the version from the tarball's name
       # (a hyphenated one comes out as 0.0.0): 0.40.0-rc.1 goes in as 0.40.0rc.1, which pacman sorts
       # before 0.40.0, and the package keeps the release's name.
@@ -239,25 +239,25 @@ jobs:
           pkgver="${VERSION//-/}"
           echo "pkgver=$pkgver" >>"$GITHUB_OUTPUT"
           if [ "$pkgver" != "$VERSION" ]; then
-            cp "dist/linux/solidcraft-$VERSION-linux-$ARCH.tar.gz" "dist/linux/solidcraft-$pkgver-linux-$ARCH.tar.gz"
+            cp "dist/linux/forgia-$VERSION-linux-$ARCH.tar.gz" "dist/linux/forgia-$pkgver-linux-$ARCH.tar.gz"
           fi
         env:
           ARCH: ${{ matrix.arch }}
       - uses: storytold/craft-common-actions/actions/arch-package@fa5ef18780cf5e7d5d3b8de068de56cffc83cac5 # main
         with:
-          tarball: dist/linux/solidcraft-${{ steps.pkgver.outputs.pkgver }}-linux-${{ matrix.arch }}.tar.gz
+          tarball: dist/linux/forgia-${{ steps.pkgver.outputs.pkgver }}-linux-${{ matrix.arch }}.tar.gz
           arch: ${{ matrix.arch }}
       - name: The package under the release's version
         if: steps.pkgver.outputs.pkgver != env.VERSION
         env:
           ARCH: ${{ matrix.arch }}
           PKGVER: ${{ steps.pkgver.outputs.pkgver }}
-        run: sudo mv "dist/release/solidcraft-$PKGVER-linux-$ARCH.pkg.tar.zst" "dist/release/solidcraft-$VERSION-linux-$ARCH.pkg.tar.zst"
+        run: sudo mv "dist/release/forgia-$PKGVER-linux-$ARCH.pkg.tar.zst" "dist/release/forgia-$VERSION-linux-$ARCH.pkg.tar.zst"
       - name: Check the package
         env:
-          PKG: dist/release/solidcraft-${{ env.VERSION }}-linux-${{ matrix.arch }}.pkg.tar.zst
+          PKG: dist/release/forgia-${{ env.VERSION }}-linux-${{ matrix.arch }}.pkg.tar.zst
         run: |
-          tar --zstd -tf "$PKG" | grep -E '^usr/bin/solidcraft$|^usr/bin/solidcraft-cli$|^usr/share/applications/io\.github\.paliddo86\.forgia\.desktop$'
+          tar --zstd -tf "$PKG" | grep -E '^usr/bin/forgia$|^usr/bin/forgia-cli$|^usr/share/applications/io\.github\.paliddo86\.forgia\.desktop$'
           tar --zstd -xOf "$PKG" .PKGINFO | grep -E '^(pkgname|pkgver|arch) = '
           tar --zstd -xOf "$PKG" .PKGINFO | grep -qx 'pkgname = io.github.paliddo86.forgia'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -305,15 +305,15 @@ jobs:
       - name: Build the snap
         run: |
           sudo --preserve-env=SOLIDCRAFT_VERSION,SOLIDCRAFT_BUILD_DATE env "PATH=$PATH" \
-            packaging/linux/snap-pack.sh --destructive-mode "dist/linux/solidcraft-$SOLIDCRAFT_VERSION-linux-${{ matrix.arch }}.tar.gz"
+            packaging/linux/snap-pack.sh --destructive-mode "dist/linux/forgia-$SOLIDCRAFT_VERSION-linux-${{ matrix.arch }}.tar.gz"
           sudo chown -R "$(id -u):$(id -g)" dist target
       - name: Install it and start the app on headless X11 and Wayland
         run: |
-          snap_file="dist/release/solidcraft-$SOLIDCRAFT_VERSION-linux-${{ matrix.arch }}.snap"
+          snap_file="dist/release/forgia-$SOLIDCRAFT_VERSION-linux-${{ matrix.arch }}.snap"
           sudo snap install --dangerous "$snap_file"
           snap info --verbose "$snap_file" | head -n 12
-          snap connections solidcraft
-          solidcraft.cli --version
+          snap connections forgia
+          forgia.cli --version
           # Snaps expect the login session's runtime directory, which runners don't create.
           sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" "/run/user/$(id -u)"
           python3 packaging/linux/snap-smoke.py --out snap-smoke
@@ -388,8 +388,8 @@ jobs:
           # Build outside the checkout so only dist/ comes back out of the VM.
           export CARGO_TARGET_DIR=/var/tmp/solidcraft-target
           bash packaging/freebsd/package.sh
-          tar -tzf dist/release/solidcraft-[0-9]*-freebsd-x86_64.tar.gz \
-            | grep -E '/bin/solidcraft$|/bin/solidcraft-cli$|/share/applications/io\.tangencylabs\.solidcraft\.desktop$|/share/doc/solidcraft/THIRD-PARTY-LICENSES\.txt$'
+          tar -tzf dist/release/forgia-[0-9]*-freebsd-x86_64.tar.gz \
+            | grep -E '/bin/forgia$|/bin/forgia-cli$|/share/applications/io\.github\.paliddo86\.forgia\.desktop$|/share/doc/forgia/THIRD-PARTY-LICENSES\.txt$'
           VM
       - name: Copy the package out of the VM
         run: |
@@ -434,12 +434,12 @@ jobs:
         with:
           name: macos-bin-${{ matrix.arch }}
           path: |
-            target/${{ matrix.target }}/release/solidcraft
-            target/${{ matrix.target }}/release/solidcraft-cli
-            target/${{ matrix.target }}/release/solidcraft-cli-bundle
-            target/${{ matrix.target }}/release/solidcraft.sym.gz
-            target/${{ matrix.target }}/release/solidcraft-thumbnail-extension
-            target/${{ matrix.target }}/release/solidcraft-preview-extension
+            target/${{ matrix.target }}/release/forgia
+            target/${{ matrix.target }}/release/forgia-cli
+            target/${{ matrix.target }}/release/forgia-cli-bundle
+            target/${{ matrix.target }}/release/forgia.sym.gz
+            target/${{ matrix.target }}/release/forgia-thumbnail-extension
+            target/${{ matrix.target }}/release/forgia-preview-extension
           if-no-files-found: error
 
   macos:
@@ -451,7 +451,7 @@ jobs:
       fail-fast: false
       matrix:
         # shortcut: universal only so 0.56-and-older apps, which update from
-        # solidcraft-macos-universal.dmg, still update in one click; drop it a release or two on.
+        # forgia-macos-universal.dmg, still update in one click; drop it a release or two on.
         arch: [aarch64, x86_64, universal]
     env:
       SOLIDCRAFT_VERSION: ${{ needs.version.outputs.version }}
@@ -484,9 +484,9 @@ jobs:
       - name: Sign, package and check (dmg, CLI zip; the dmg is mounted and checked)
         run: |
           # Artifacts don't keep the executable bit.
-          chmod +x target/*-apple-darwin/release/solidcraft target/*-apple-darwin/release/solidcraft-cli \
-            target/*-apple-darwin/release/solidcraft-cli-bundle \
-            target/*-apple-darwin/release/solidcraft-thumbnail-extension target/*-apple-darwin/release/solidcraft-preview-extension
+          chmod +x target/*-apple-darwin/release/forgia target/*-apple-darwin/release/forgia-cli \
+            target/*-apple-darwin/release/forgia-cli-bundle \
+            target/*-apple-darwin/release/forgia-thumbnail-extension target/*-apple-darwin/release/forgia-preview-extension
           packaging/macos/package.sh --arch ${{ matrix.arch }} --skip-build ${MACOS_SIGN_IDENTITY:+--sign}
       - name: Remove the signing keychain and API key
         if: always()
@@ -593,7 +593,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $stage = "target/windows-package/${{ matrix.arch }}"
-          foreach ($exe in 'solidcraft.exe', 'solidcraft-cli.exe', 'solidcraft-cli-full.exe') {
+          foreach ($exe in 'forgia.exe', 'forgia-cli.exe', 'forgia-cli-full.exe') {
             $signed = "target/windows-package/signed-exes-${{ matrix.arch }}/$exe"
             # The artifact configuration matches each file optionally, so check that every file
             # actually came back signed rather than trusting the request's success.
@@ -688,7 +688,7 @@ jobs:
 
   python:
     name: Python wheel and CLI archives
-    # The client's one wheel (py3-none-any, no binary) and each platform's released solidcraft-cli
+    # The client's one wheel (py3-none-any, no binary) and each platform's released forgia-cli
     # on its own, which the client downloads on first use and checks against SHA256SUMS.txt
     # (docs/python-api.md, "Packaging"). The archives are the package jobs' own; nothing is rebuilt.
     # pypi.yml uploads the wheel when the release is published.
@@ -738,7 +738,7 @@ jobs:
         run: |
           mirror="$RUNNER_TEMP/mirror"
           mkdir -p "$mirror"
-          cp dist/python/solidcraft-cli-* "$mirror/"
+          cp dist/python/forgia-cli-* "$mirror/"
           (cd "$mirror" && sha256sum -- * > SHA256SUMS.txt)
           python3 -m venv "$RUNNER_TEMP/wheel-check"
           "$RUNNER_TEMP/wheel-check/bin/pip" install --quiet --require-hashes --only-binary :all: -r python/tests/requirements.txt
@@ -748,11 +748,11 @@ jobs:
           # `solidcraft` (what `uvx solidcraft` runs) downloads the CLI, says so once, and runs it.
           env -u SOLIDCRAFT_CLI solidcraft --version 2>"$RUNNER_TEMP/first.err"
           cat "$RUNNER_TEMP/first.err"
-          grep -q "downloading solidcraft-cli $VERSION" "$RUNNER_TEMP/first.err"
-          test -x "$XDG_CACHE_HOME/solidcraft/cli/$VERSION/solidcraft-cli"
+          grep -q "downloading forgia-cli $VERSION" "$RUNNER_TEMP/first.err"
+          test -x "$XDG_CACHE_HOME/solidcraft/cli/$VERSION/forgia-cli"
           mkdir -p "$RUNNER_TEMP/x"
-          tar -xzf "dist/python/solidcraft-cli-$VERSION-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/x"
-          cmp "$XDG_CACHE_HOME/solidcraft/cli/$VERSION/solidcraft-cli" "$RUNNER_TEMP/x/solidcraft-cli-$VERSION-linux-x86_64/solidcraft-cli"
+          tar -xzf "dist/python/forgia-cli-$VERSION-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/x"
+          cmp "$XDG_CACHE_HOME/solidcraft/cli/$VERSION/forgia-cli" "$RUNNER_TEMP/x/forgia-cli-$VERSION-linux-x86_64/forgia-cli"
           cd "$RUNNER_TEMP" && env -u SOLIDCRAFT_CLI "$RUNNER_TEMP/wheel-check/bin/python" -m pytest -q -p no:cacheprovider "$GITHUB_WORKSPACE/python/tests"
 
   release:
@@ -795,7 +795,7 @@ jobs:
         run: |
           missing=()
           for arch in x86_64 aarch64; do
-            test -s "solidcraft-$VERSION-linux-$arch.flatpak" || missing+=("$arch")
+            test -s "forgia-$VERSION-linux-$arch.flatpak" || missing+=("$arch")
           done
           if [ "${#missing[@]}" = 0 ]; then exit 0; fi
           echo "::warning title=Flatpak left out::No ${missing[*]} Flatpak bundle (the Flatpak job: $FLATPAK_RESULT). Everything else is staged. To add it while the release is a draft: Re-run failed jobs on this run (gh run rerun $GITHUB_RUN_ID --failed). See docs/releasing.md."
@@ -811,22 +811,22 @@ jobs:
           } >>"$GITHUB_STEP_SUMMARY"
       - name: Version-less copies for permanent download links
         # The README links to releases/latest/download/<name>, which must not change between
-        # releases: solidcraft-<version>-windows-x64.msi is also uploaded as
-        # solidcraft-windows-x64.msi, and so on for the main installers.
+        # releases: forgia-<version>-windows-x64.msi is also uploaded as
+        # forgia-windows-x64.msi, and so on for the main installers.
         working-directory: artifacts
         run: |
           shopt -s nullglob
-          for f in "solidcraft-$VERSION-"*; do
+          for f in "forgia-$VERSION-"*; do
             case "$f" in
               *.msi | *-portable.zip | *.dmg | *.AppImage | *.deb | *.rpm | *.flatpak | *.snap | *.pkg.tar.zst)
-                cp -- "$f" "solidcraft-${f#"solidcraft-$VERSION-"}" ;;
+                cp -- "$f" "forgia-${f#"forgia-$VERSION-"}" ;;
             esac
           done
-          for f in solidcraft-windows-x64.msi solidcraft-macos-aarch64.dmg solidcraft-macos-x86_64.dmg solidcraft-macos-universal.dmg \
-            solidcraft-linux-x86_64.AppImage solidcraft-linux-x86_64.deb solidcraft-linux-x86_64.rpm; do
+          for f in forgia-windows-x64.msi forgia-macos-aarch64.dmg forgia-macos-x86_64.dmg forgia-macos-universal.dmg \
+            forgia-linux-x86_64.AppImage forgia-linux-x86_64.deb forgia-linux-x86_64.rpm; do
             test -s "$f" || { echo "::error::missing version-less copy $f"; exit 1; }
           done
-          ls -l solidcraft-[!0-9]*
+          ls -l forgia-[!0-9]*
       - name: Checksums and notes
         run: |
           (cd artifacts && sha256sum -- * | tee SHA256SUMS.txt)
@@ -852,7 +852,7 @@ jobs:
           umask 077
           printf '%s\n' "$UPDATE_SIGNING_KEY" >"$RUNNER_TEMP/update.key"
           minisign -S -s "$RUNNER_TEMP/update.key" -m artifacts/SHA256SUMS.txt \
-            -x artifacts/SHA256SUMS.txt.minisig -t "SolidCraft v$VERSION" </dev/null
+            -x artifacts/SHA256SUMS.txt.minisig -t "Forgia v$VERSION" </dev/null
           rm -f "$RUNNER_TEMP/update.key"
           if [ -n "$public_key" ]; then
             minisign -V -P "$public_key" -m artifacts/SHA256SUMS.txt -x artifacts/SHA256SUMS.txt.minisig
@@ -871,7 +871,7 @@ jobs:
           if [ -n "$prev" ]; then start=(--notes-start-tag "$prev"); fi
           # Stage all packages before publishing. Published tags are never replaced.
           gh release create "$tag" --draft --prerelease --latest=false \
-            --title "SolidCraft v$VERSION (nightly)" --target "$GITHUB_SHA" \
+            --title "Forgia v$VERSION (nightly)" --target "$GITHUB_SHA" \
             --notes-file ../notes.md --generate-notes "${start[@]}" -- *
           gh release edit "$tag" --draft=false --prerelease --latest=false
           echo "### Published nightly: $tag (\`${GITHUB_SHA::9}\`)" >>"$GITHUB_STEP_SUMMARY"
@@ -900,7 +900,7 @@ jobs:
             while IFS= read -r asset; do
               if [ -n "$asset" ]; then gh release delete-asset "$tag" "$asset" --yes; fi
             done <<<"$assets"
-            gh release edit "$tag" --draft --title "SolidCraft v$VERSION" \
+            gh release edit "$tag" --draft --title "Forgia v$VERSION" \
               --target "$GITHUB_SHA" --prerelease="$PRERELEASE"
             gh release upload "$tag" --clobber -- *
           else
@@ -908,12 +908,12 @@ jobs:
             start=()
             prev="$(gh release list --exclude-drafts --limit 30 --json tagName,publishedAt --jq 'sort_by(.publishedAt) | last | .tagName // empty')"
             if [ -n "$prev" ]; then start=(--notes-start-tag "$prev"); fi
-            gh release create "$tag" --draft --title "SolidCraft v$VERSION" \
+            gh release create "$tag" --draft --title "Forgia v$VERSION" \
               --target "$GITHUB_SHA" --notes-file ../notes.md --generate-notes "${start[@]}" \
               "${pre[@]}" -- *
           fi
           {
-            echo "Draft **SolidCraft v$VERSION** at \`${GITHUB_SHA::9}\`:"
+            echo "Draft **Forgia v$VERSION** at \`${GITHUB_SHA::9}\`:"
             echo
             sed 's/^/    /' SHA256SUMS.txt
           } >>"$GITHUB_STEP_SUMMARY"
@@ -957,7 +957,7 @@ jobs:
           channel=candidate
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then channel=edge; fi
           for arch in x86_64 aarch64; do
-            snapcraft upload --release="$channel" "solidcraft-$VERSION-linux-$arch.snap"
+            snapcraft upload --release="$channel" "forgia-$VERSION-linux-$arch.snap"
           done
           echo "Uploaded the snaps to the Snap Store's $channel channel." >>"$GITHUB_STEP_SUMMARY"
       - name: Keep the files (dry run)

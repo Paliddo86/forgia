@@ -1,4 +1,4 @@
-//! `solidcraft-cli check`: Check Drawing (`drawing.check`) on a design's drawings from a shell, as
+//! `forgia-cli check`: Check Drawing (`drawing.check`) on a design's drawings from a shell, as
 //! one JSON report, with exit code 1 when anything is found, so a script or a CI job can stop on it.
 
 use std::path::{Path, PathBuf};
@@ -62,7 +62,7 @@ fn without_chamfer(s: &mut Session) {
 }
 
 fn check(design: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_solidcraft-cli")).arg("check").arg(design).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_forgia-cli")).arg("check").arg(design).args(args).output().unwrap()
 }
 
 fn report(output: &Output) -> Value {

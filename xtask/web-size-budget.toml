@@ -4,7 +4,7 @@
 # goes in a PR as its own reviewed lines. Baselines: main d28911c8bb (2026-12-03), the size the
 # check measured there.
 
-[solidcraft-web]
+[forgia-web]
 raw = 256000000
 gzip = 90000000
 baseline-raw = 204912832

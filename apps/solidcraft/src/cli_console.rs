@@ -1,9 +1,9 @@
-//! The console of `solidcraft-cli.exe`, for this window program when it runs as the CLI (Windows).
+//! The console of `forgia-cli.exe`, for this window program when it runs as the CLI (Windows).
 //!
 //! `solidcraft.exe` is a window program, so Windows gives it no console. The CLI launcher
 //! (apps/solidcraft-cli/src/bundle_stub.rs) starts it with `--cli` and the launcher's standard
 //! input, output and error. Attaching to the launcher's console lets Ctrl+C reach the CLI and end
-//! it, as it ends the real `solidcraft-cli.exe`, and lets output reach the console when it isn't
+//! it, as it ends the real `forgia-cli.exe`, and lets output reach the console when it isn't
 //! redirected. Handles the launcher passed (a file, a pipe) stay as they are. A launcher without a
 //! console (an MCP client's pipes) leaves nothing to attach to; the handles still work.
 //!

@@ -1,4 +1,4 @@
-//! `solidcraft-cli plugin check` and `plugin test`: a plugin author's tools.
+//! `forgia-cli plugin check` and `plugin test`: a plugin author's tools.
 //!
 //! `check` runs the app's `plugin.check`: what Install and a call would refuse, each with its fix.
 //! `test` installs the package into a scratch plugins folder with the app's own installer, stores
@@ -659,7 +659,7 @@ fn contains(actual: &Value, expected: &Value, tolerance: f64, at: &str) -> Resul
 
 fn precompile(args: &[String]) -> Result<(), String> {
     if args.len() != 1 || args.first().is_some_and(|arg| arg.starts_with('-')) {
-        return Err("usage: solidcraft-cli plugin precompile <plugin>".into());
+        return Err("usage: forgia-cli plugin precompile <plugin>".into());
     }
     let mut session = Session::default();
     let report = session.execute("plugin.precompile", &json!({"plugin": args.first()})).map_err(|e| e.to_string())?;

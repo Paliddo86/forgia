@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <policyDefinitionResources xmlns="http://www.microsoft.com/GroupPolicy/PolicyDefinitions" revision="1.10" schemaVersion="1.0">
-  <displayName>SolidCraft</displayName>
+  <displayName>Forgia</displayName>
   <description>Settings an organization sets for the people who use SolidCraft on its computers.</description>
   <resources>
     <stringTable>
-      <string id="SolidCraft">SolidCraft</string>
+      <string id="SolidCraft">Forgia</string>
       <string id="SUPPORTED_SolidCraft_0_44">SolidCraft 0.44 or later</string>
       <string id="SUPPORTED_SolidCraft_0_46">SolidCraft 0.46 or later</string>
       <string id="SUPPORTED_SolidCraft_0_51">SolidCraft 0.51 or later</string>

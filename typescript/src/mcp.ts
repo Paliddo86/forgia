@@ -1,4 +1,4 @@
-// A minimal MCP client over stdio to `solidcraft-cli mcp --structured`: one JSON-RPC message per
+// A minimal MCP client over stdio to `forgia-cli mcp --structured`: one JSON-RPC message per
 // line, and every tool result carries its reply as data (structuredContent {result, notes?}), so
 // nothing here parses text. The same protocol the Python client speaks (python/src/solidcraft/_mcp.py).
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -81,7 +81,7 @@ export class McpClient {
       isError?: boolean;
     };
     if (!r.structuredContent && !r.isError)
-      throw new SolidCraftError(`solidcraft-cli ${this.serverVersion} sends no structured results; set SOLIDCRAFT_CLI to a newer solidcraft-cli`);
+      throw new SolidCraftError(`forgia-cli ${this.serverVersion} sends no structured results; set SOLIDCRAFT_CLI to a newer forgia-cli`);
     const result = r.structuredContent?.result;
     if (r.isError) throw new SolidCraftError(`${name}: ${typeof result === "string" ? result : JSON.stringify(result)}`);
     return result;

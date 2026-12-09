@@ -1,4 +1,4 @@
-//! Designs kept in Git (#626). `solidcraft-cli textconv` prints a design file as text for
+//! Designs kept in Git (#626). `forgia-cli textconv` prints a design file as text for
 //! `git diff`, and it never stops the diff for a file it can read.
 
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ impl Drop for Scratch {
 }
 
 fn textconv(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_solidcraft-cli")).arg("textconv").args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_forgia-cli")).arg("textconv").args(args).output().unwrap()
 }
 
 fn says(output: &Output) -> String {
@@ -109,7 +109,7 @@ fn textconv_takes_one_file_whatever_its_name() {
     let dir = Scratch::new("dashes");
     let saved = solidcraft_engine::io::write_design(&Document::new("Draft")).unwrap();
     dir.file("--draft.json", &saved);
-    let output = Command::new(env!("CARGO_BIN_EXE_solidcraft-cli")).arg("textconv").arg("--draft.json").current_dir(&dir.0).output().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_forgia-cli")).arg("textconv").arg("--draft.json").current_dir(&dir.0).output().unwrap();
     assert!(output.status.success() && output.stderr.is_empty(), "{}", says(&output));
     assert_eq!(output.stdout, [saved, b"\n".to_vec()].concat());
 }
@@ -119,7 +119,7 @@ fn textconv_takes_one_file_whatever_its_name() {
 #[test]
 fn a_closed_pipe_does_not_stop_textconv() {
     let design = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/action_matrix/designs/pi-case-0.8.sc");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_solidcraft-cli"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_forgia-cli"))
         .arg("textconv")
         .arg(&design)
         .stdout(Stdio::piped())

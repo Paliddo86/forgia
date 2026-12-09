@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Group Policy and Intune template for SolidCraft (docs/book/src/guide/managed-deployment.md).
+  Group Policy and Intune template for Forgia (docs/book/src/guide/managed-deployment.md).
   The app reads these values in crates/ui-egui/src/policy.rs: keep the two in step.
   Intune's import takes no combo boxes and wants every namespace it references uploaded first, so
   this file uses none of either. The target namespace never changes; a new policy raises revision.

@@ -1,6 +1,6 @@
-"""dmgbuild settings for the SolidCraft disk image (packaging/macos/package.sh).
+"""dmgbuild settings for the Forgia disk image (packaging/macos/package.sh).
 
-Passed with -D here=<this folder> -D app=<SolidCraft.app> -D readme=<README.txt>
+Passed with -D here=<this folder> -D app=<Forgia.app> -D readme=<README.txt>
 -D icns=<icon.icns>. dmgbuild writes the Finder layout (window, background, icon positions) straight into the image, so the build
 needs no Finder session and no AppleScript.
 """
@@ -12,7 +12,7 @@ layout = json.load(open(os.path.join(here, "layout.json")))
 width, height = layout["window"]
 
 # ULMO is LZMA: about a third smaller than zlib (UDZO) for our binaries. hdiutil opens it on
-# macOS 10.15 and later, and SolidCraft needs 11.0 (LSMinimumSystemVersion).
+# macOS 10.15 and later, and Forgia needs 11.0 (LSMinimumSystemVersion).
 format = "ULMO"
 filesystem = "HFS+"
 # `dmgbuild -D` values arrive in `defines`.

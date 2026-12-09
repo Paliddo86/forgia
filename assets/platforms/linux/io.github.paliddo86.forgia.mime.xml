@@ -4,12 +4,12 @@
      Installed to /usr/share/mime/packages/ (update-mime-database runs on install). -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-solidcraft">
-    <comment>SolidCraft design</comment>
-    <comment xml:lang="ru">Дизайн SolidCraft</comment>
+    <comment>Forgia design</comment>
+    <comment xml:lang="ru">Дизайн Forgia</comment>
     <icon name="io.github.paliddo86.forgia"/>
     <sub-class-of type="application/json"/>
     <!-- shared-mime-info also gives *.sc to Scala scripts (text/x-scala, weight 50); with
-         SolidCraft installed its designs win. -->
+         Forgia installed its designs win. -->
     <glob pattern="*.sc" weight="60"/>
     <!-- Compatibility shim (docs/compatibility.md): designs saved before .sc. -->
     <glob pattern="*.solidcraft"/>
@@ -17,25 +17,25 @@
   <!-- Linked design files (docs/book/src/guide/files.md): the same design container as .sc, named
        for what they hold. Each has its own document icon (assets/icons/documents). -->
   <mime-type type="application/x-solidcraft-part">
-    <comment>SolidCraft Part</comment>
+    <comment>Forgia Part</comment>
     <icon name="io.github.paliddo86.forgia.part"/>
     <sub-class-of type="application/x-solidcraft"/>
     <glob pattern="*.scprt"/>
   </mime-type>
   <mime-type type="application/x-solidcraft-assembly">
-    <comment>SolidCraft Assembly</comment>
+    <comment>Forgia Assembly</comment>
     <icon name="io.github.paliddo86.forgia.assembly"/>
     <sub-class-of type="application/x-solidcraft"/>
     <glob pattern="*.scasm"/>
   </mime-type>
   <mime-type type="application/x-solidcraft-drawing">
-    <comment>SolidCraft Drawing</comment>
+    <comment>Forgia Drawing</comment>
     <icon name="io.github.paliddo86.forgia.drawing"/>
     <sub-class-of type="application/json"/>
     <glob pattern="*.scdwg"/>
   </mime-type>
   <mime-type type="application/x-solidcraft-drawing-template">
-    <comment>SolidCraft Drawing Template</comment>
+    <comment>Forgia Drawing Template</comment>
     <icon name="io.github.paliddo86.forgia.drawing-template"/>
     <sub-class-of type="application/json"/>
     <glob pattern="*.scdwgt"/>

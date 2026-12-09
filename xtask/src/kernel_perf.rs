@@ -823,7 +823,7 @@ fn base_tree(perf_base: &Path, rev: &str) -> Result<PathBuf, String> {
 /// build. The newer of the two is the one just built, so the gate never compares a stale CLI.
 fn fresh_exe(release: &Path) -> String {
     let suffix = std::env::consts::EXE_SUFFIX;
-    let linked = release.join(format!("solidcraft-cli{suffix}"));
+    let linked = release.join(format!("forgia-cli{suffix}"));
     let built = release.join("deps").join(format!("solidcraft_cli{suffix}"));
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let pick = match (modified(&linked), modified(&built)) {
@@ -864,7 +864,7 @@ fn built_exe(messages: &str) -> Option<String> {
     messages
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == "solidcraft-cli")
+        .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == "forgia-cli")
         .filter_map(|m| m["executable"].as_str().map(str::to_string))
         .next_back()
 }
@@ -1248,11 +1248,11 @@ echo 'RESULT'
         let messages = [
             r#"{"reason":"compiler-artifact","target":{"name":"solidcore"},"executable":null}"#,
             "not json, a stray line",
-            r#"{"reason":"compiler-artifact","target":{"name":"solidcraft-cli"},"executable":"/elsewhere/target/release/solidcraft-cli"}"#,
+            r#"{"reason":"compiler-artifact","target":{"name":"forgia-cli"},"executable":"/elsewhere/target/release/forgia-cli"}"#,
             r#"{"reason":"build-finished","success":true}"#,
         ]
         .join("\n");
-        assert_eq!(built_exe(&messages).as_deref(), Some("/elsewhere/target/release/solidcraft-cli"));
+        assert_eq!(built_exe(&messages).as_deref(), Some("/elsewhere/target/release/forgia-cli"));
         // No CLI artifact (a build that made something else): no path, and `perf` says so.
         assert_eq!(built_exe(r#"{"reason":"build-finished","success":true}"#), None);
     }
@@ -1265,7 +1265,7 @@ echo 'RESULT'
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("deps")).unwrap();
         let suffix = std::env::consts::EXE_SUFFIX;
-        let (linked, built) = (dir.join(format!("solidcraft-cli{suffix}")), dir.join("deps").join(format!("solidcraft_cli{suffix}")));
+        let (linked, built) = (dir.join(format!("forgia-cli{suffix}")), dir.join("deps").join(format!("solidcraft_cli{suffix}")));
         let at = |p: &Path, secs: u64| {
             std::fs::write(p, b"x").unwrap();
             let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);

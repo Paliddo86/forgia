@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 # The integration tests are listed below ([[test]]): most share one binary.
 autotests = false
-default-run = "solidcraft-cli"
+default-run = "forgia-cli"
 
 [lints]
 workspace = true
@@ -16,15 +16,15 @@ name = "solidcraft_cli"
 path = "src/lib.rs"
 
 [[bin]]
-name = "solidcraft-cli"
+name = "forgia-cli"
 path = "src/main.rs"
 
-# The `solidcraft-cli` each package installs beside the app: it starts the app's own executable as
+# The `forgia-cli` each package installs beside the app: it starts the app's own executable as
 # the CLI, so a package holds one copy of the engine (packaging/*/package.*, packaging/windows/
 # package.ps1). The CLI-only downloads and the Python client get the real CLI, which the package
 # scripts build beside it.
 [[bin]]
-name = "solidcraft-cli-bundle"
+name = "forgia-cli-bundle"
 path = "src/bundle_stub.rs"
 
 [features]

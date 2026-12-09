@@ -1,6 +1,6 @@
 // Each example builds into a SolidCraft design, saves, reopens and rebuilds to the same body,
 // with the volume worked out by hand; and the saved design's parameters still drive it
-// (`solidcraft-cli eval --param`), which only works when the history is real.
+// (`forgia-cli eval --param`), which only works when the history is real.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -5,7 +5,7 @@ keeps as container parts: plugin files, a canvas image, a point cloud with an ed
 property, an embedded HDR and a texture, and a drawing with a placed image and a title-block logo.
 
 `saved-again-by-0.45.0.sc` is that file opened and saved by the SolidCraft 0.45.0 release CLI
-(`solidcraft-cli run --in saved-by-main.sc --save saved-again-by-0.45.0.sc`).
+(`forgia-cli run --in saved-by-main.sc --save saved-again-by-0.45.0.sc`).
 
 What 0.45.0 does with it, checked by hand with the release CLI:
 

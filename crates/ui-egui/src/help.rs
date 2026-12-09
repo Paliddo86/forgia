@@ -83,7 +83,7 @@ fn policy_line_for(policy: &crate::policy::Policy) -> String {
     format!("\nPolicy: managed; locks {}", if locked.is_empty() { "nothing".to_string() } else { locked.join(", ") })
 }
 
-/// Whether this build has a Help menu item at all: Install solidcraft-cli command is macOS only,
+/// Whether this build has a Help menu item at all: Install forgia-cli command is macOS only,
 /// and the Mac App Store build has no Check for Updates (the store updates it,
 /// [`crate::update::STORE_BUILD`]).
 pub fn listed(item: &str) -> bool {
@@ -142,7 +142,7 @@ pub fn run(app: &mut SolveApp, ctx: &egui::Context, item: &str) {
 /// The Connect AI assistants window: the assistants found when it opened, each with its state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConnectView {
-    /// The `solidcraft-cli` written into the assistants' files, or why there is none.
+    /// The `forgia-cli` written into the assistants' files, or why there is none.
     pub cli: Option<String>,
     pub problem: Option<String>,
     pub assistants: Vec<solidcraft_engine::agent_setup::Assistant>,
@@ -150,12 +150,12 @@ pub struct ConnectView {
     pub result: Option<(String, bool)>,
 }
 
-/// The `solidcraft-cli` beside this program, as the path to write into an assistant's settings.
+/// The `forgia-cli` beside this program, as the path to write into an assistant's settings.
 #[cfg(not(target_arch = "wasm32"))]
 fn lasting_cli() -> Result<String, String> {
     use solidcraft_engine::agent_setup as setup;
     let cli = crate::agent_chat::find_cli()
-        .ok_or_else(|| "solidcraft-cli was not found next to Forgia; run `solidcraft-cli mcp setup` from a terminal.".to_owned())?;
+        .ok_or_else(|| "forgia-cli was not found next to Forgia; run `forgia-cli mcp setup` from a terminal.".to_owned())?;
     let cli = setup::plain_path(&cli.canonicalize().unwrap_or(cli));
     setup::lasting_cli(&cli).ok_or_else(|| setup::NO_LASTING_CLI.to_owned())
 }
@@ -166,7 +166,7 @@ fn lasting_cli() -> Result<String, String> {
 }
 
 /// Look for the assistants on this computer now (the same detection as the start-up
-/// registration and `solidcraft-cli mcp setup`), writing nothing.
+/// registration and `forgia-cli mcp setup`), writing nothing.
 fn connect_view(result: Option<(String, bool)>) -> ConnectView {
     use solidcraft_engine::agent_setup as setup;
     match lasting_cli() {
@@ -292,7 +292,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
             ("report", "Report an Issue…", "bug_report"),
             ("crashes", "Crash Reports…", "status_error"),
             ("connect", "Connect AI assistants…", "settings"),
-            ("install_cli", "Install solidcraft-cli command", "settings"),
+            ("install_cli", "Install forgia-cli command", "settings"),
         ]
         .into_iter()
         .filter(|(id, ..)| listed(id))

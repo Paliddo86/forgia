@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  A sample configuration profile for SolidCraft's policies on macOS
+  A sample configuration profile for Forgia's policies on macOS
   (docs/book/src/guide/managed-deployment.md). The app reads these keys of the domain
   io.github.paliddo86.forgia in crates/ui-egui/src/policy.rs: keep the two in step.
   Remove the keys you don't set, and give the profile your organization's identifiers and new UUIDs
@@ -18,7 +18,7 @@
   <key>PayloadUUID</key>
   <string>6F1A6C55-2B5E-4C1F-9C3B-0B2C2D5E8A01</string>
   <key>PayloadDisplayName</key>
-  <string>SolidCraft settings</string>
+  <string>Forgia settings</string>
   <key>PayloadScope</key>
   <string>System</string>
   <key>PayloadContent</key>
@@ -33,7 +33,7 @@
       <key>PayloadUUID</key>
       <string>6F1A6C55-2B5E-4C1F-9C3B-0B2C2D5E8A02</string>
       <key>PayloadDisplayName</key>
-      <string>SolidCraft</string>
+      <string>Forgia</string>
       <key>CheckForUpdates</key>
       <integer>0</integer>
       <key>UsageStatistics</key>

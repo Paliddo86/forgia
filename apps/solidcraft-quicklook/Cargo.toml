@@ -7,11 +7,11 @@ license.workspace = true
 publish = false
 
 [[bin]]
-name = "solidcraft-thumbnail-extension"
+name = "forgia-thumbnail-extension"
 path = "src/thumbnail.rs"
 
 [[bin]]
-name = "solidcraft-preview-extension"
+name = "forgia-preview-extension"
 path = "src/preview.rs"
 
 # The workspace lints, except unsafe_code: denied, not forbidden, so that src/macos.rs,

@@ -511,7 +511,7 @@ pub fn find_prebuilt_cli(root: &Path) -> Option<PathBuf> {
         }
     }
     let target_dir = std::env::var("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|_| root.join("target"));
-    let bin_name = format!("solidcraft-cli{}", std::env::consts::EXE_SUFFIX);
+    let bin_name = format!("forgia-cli{}", std::env::consts::EXE_SUFFIX);
     for profile in ["ci", "release", "debug"] {
         let candidate = target_dir.join(profile).join(&bin_name);
         if candidate.is_file() {

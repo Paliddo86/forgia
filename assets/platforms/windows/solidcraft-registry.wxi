@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  SolidCraft's registry values, included by solidcraft.wxs once per install scope (its
+  Forgia's registry values, included by solidcraft.wxs once per install scope (its
   SolidcraftRegistryMachine and SolidcraftRegistryUser components). HKMU is HKLM for all users and
   HKCU just for me.
 -->
@@ -18,29 +18,29 @@
   <RegistryValue Root="HKMU" Key="Software\Classes\.3mf\OpenWithProgids" Name="Solidcraft.Model" Value="" Type="string" />
   <RegistryValue Root="HKMU" Key="Software\Classes\.stl\OpenWithProgids" Name="Solidcraft.Model" Value="" Type="string" />
 
-  <!-- solidcraft:// links (a Workshop page's Open in SolidCraft button, docs/workshop-links.md):
+  <!-- solidcraft:// links (a Workshop page's Open in Forgia button, docs/workshop-links.md):
        the browser starts the app with the link as its open-url argument. The app looks the item up
        in the signed Workshop index and asks before it opens or installs anything. -->
-  <RegistryValue Root="HKMU" Key="Software\Classes\solidcraft" Value="URL:SolidCraft" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\solidcraft" Value="URL:Forgia" Type="string" />
   <RegistryValue Root="HKMU" Key="Software\Classes\solidcraft" Name="URL Protocol" Value="" Type="string" />
   <RegistryValue Root="HKMU" Key="Software\Classes\solidcraft\DefaultIcon" Value="&quot;[#SolidcraftExe]&quot;,0" Type="string" />
   <RegistryValue Root="HKMU" Key="Software\Classes\solidcraft\shell\open\command" Value="&quot;[#SolidcraftExe]&quot; --open-url &quot;%1&quot;" Type="string" />
 
-  <!-- "Open with" app list and the Run dialog (Win+R "solidcraft"). -->
-  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\solidcraft.exe" Name="FriendlyAppName" Value="SolidCraft" Type="string" />
-  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\solidcraft.exe\shell\open\command" Value="&quot;[#SolidcraftExe]&quot; &quot;%1&quot;" Type="string" />
-  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\solidcraft.exe\SupportedTypes" Name=".sc" Value="" Type="string" />
-  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\solidcraft.exe\SupportedTypes" Name=".solidcraft" Value="" Type="string" />
-  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\solidcraft.exe\SupportedTypes" Name=".scprt" Value="" Type="string" />
-  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\solidcraft.exe\SupportedTypes" Name=".scasm" Value="" Type="string" />
-  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\solidcraft.exe\SupportedTypes" Name=".scdwg" Value="" Type="string" />
-  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\solidcraft.exe\SupportedTypes" Name=".scdwgt" Value="" Type="string" />
-  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\solidcraft.exe\SupportedTypes" Name=".step" Value="" Type="string" />
-  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\solidcraft.exe\SupportedTypes" Name=".stp" Value="" Type="string" />
-  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\solidcraft.exe\SupportedTypes" Name=".igs" Value="" Type="string" />
-  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\solidcraft.exe\SupportedTypes" Name=".iges" Value="" Type="string" />
-  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\solidcraft.exe\SupportedTypes" Name=".3mf" Value="" Type="string" />
-  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\solidcraft.exe\SupportedTypes" Name=".stl" Value="" Type="string" />
-  <RegistryValue Root="HKMU" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\solidcraft.exe" Value="[#SolidcraftExe]" Type="string" />
+  <!-- "Open with" app list and the Run dialog (Win+R "forgia"). -->
+  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\forgia.exe" Name="FriendlyAppName" Value="Forgia" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\forgia.exe\shell\open\command" Value="&quot;[#SolidcraftExe]&quot; &quot;%1&quot;" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\forgia.exe\SupportedTypes" Name=".sc" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\forgia.exe\SupportedTypes" Name=".solidcraft" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\forgia.exe\SupportedTypes" Name=".scprt" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\forgia.exe\SupportedTypes" Name=".scasm" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\forgia.exe\SupportedTypes" Name=".scdwg" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\forgia.exe\SupportedTypes" Name=".scdwgt" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\forgia.exe\SupportedTypes" Name=".step" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\forgia.exe\SupportedTypes" Name=".stp" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\forgia.exe\SupportedTypes" Name=".igs" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\forgia.exe\SupportedTypes" Name=".iges" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\forgia.exe\SupportedTypes" Name=".3mf" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Applications\forgia.exe\SupportedTypes" Name=".stl" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\forgia.exe" Value="[#SolidcraftExe]" Type="string" />
   <RegistryValue Root="HKMU" Key="Software\SolidCraft" Name="InstallDir" Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
 </Include>
