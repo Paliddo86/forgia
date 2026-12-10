@@ -9,6 +9,9 @@
 # MSI are Authenticode-signed through SignPath Foundation when the SIGNPATH_API_TOKEN secret exists
 # (see the windows job). Nothing else is signed yet.
 #
+# This fork publishes only Windows and macOS: the Linux, Flatpak, Arch, Snap, FreeBSD, web and
+# Python jobs below are kept but switched off with `if: false` (see the note above the linux job).
+#
 #   Linux x86_64, aarch64   AppImage (+ .zsync), .deb, .rpm, .flatpak, .snap, .tar.gz packaging/linux
 #   Arch Linux x86_64, aarch64  .pkg.tar.zst, repackaged from the .tar.gz         the arch job
 #   FreeBSD x86_64          .tar.gz (built in a FreeBSD VM)                        packaging/freebsd
@@ -19,7 +22,7 @@
 #                           forgia-cli alone, which the client downloads           packaging/python
 #
 # The main installers are also attached without the version in their names
-# (forgia-windows-x64.msi, forgia-linux-x86_64.AppImage, ...) so that
+# (forgia-windows-x64.msi, forgia-macos-aarch64.dmg, ...) so that
 # releases/latest/download/<name> links in the README keep working across releases.
 #
 # A dry run: dispatch with draft=false (the default). Only the release branch may create drafts.
@@ -116,10 +119,15 @@ jobs:
           { echo "version=$VERSION"; echo "date=$(date -u +%Y-%m-%d)"; echo "prerelease=$pre"; } >>"$GITHUB_OUTPUT"
           echo "### Forgia v$VERSION (\`${GITHUB_SHA::9}\`)" >>"$GITHUB_STEP_SUMMARY"
 
+  # This fork publishes only Windows and macOS, so these jobs stay off: linux, flatpak, arch, snap,
+  # freebsd, web and python each carry `if: false`. The code stays here so they can be switched back
+  # on by dropping that line, but nothing builds or publishes their packages. Whoever re-enables one
+  # must also restore its artifacts in the release job: its `needs`, its result check in `if`, the
+  # version-less copies and the steps that stage or upload them (packaging/, docs/releasing.md).
   linux:
     name: Linux ${{ matrix.arch }}
     needs: version
-    if: needs.version.outputs.build == 'true'
+    if: false  # off in this fork: see the note above this job
     # The oldest GitHub-hosted image, so the binaries only need glibc >= 2.35.
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -170,7 +178,7 @@ jobs:
   flatpak:
     name: Flatpak ${{ matrix.arch }}
     needs: [version, linux]
-    if: needs.version.outputs.build == 'true'
+    if: false  # off in this fork: see the note above the linux job
     # Repackages the Linux job's tarball (the same binaries as the AppImage/deb/rpm); no Rust
     # build here. 24.04 for a newer flatpak-builder than 22.04 ships.
     runs-on: ${{ matrix.runner }}
@@ -209,7 +217,7 @@ jobs:
   arch:
     name: Arch Linux ${{ matrix.arch }}
     needs: [version, linux]
-    if: needs.version.outputs.build == 'true'
+    if: false  # off in this fork: see the note above the linux job
     # makepkg only repackages the tarball's prebuilt binaries, so both architectures build here.
     runs-on: ubuntu-24.04
     # A pre-release or nightly without an Arch package is still worth having; a stable release isn't.
@@ -271,7 +279,7 @@ jobs:
   snap:
     name: Snap ${{ matrix.arch }}
     needs: [version, linux]
-    if: needs.version.outputs.build == 'true'
+    if: false  # off in this fork: see the note above the linux job
     # The Snap Store hasn't accepted SolidCraft yet, so a snap failure never holds up a release.
     continue-on-error: true
     # Repackages the Linux job's tarball, like the Flatpak. On 24.04 because the core24 base is
@@ -331,7 +339,7 @@ jobs:
   freebsd:
     name: FreeBSD x86_64
     needs: version
-    if: needs.version.outputs.build == 'true'
+    if: false  # off in this fork: see the note above the linux job
     # There are no FreeBSD runners: build in a FreeBSD 14.3 VM (Blacksmith's x64 runners have KVM).
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -660,7 +668,7 @@ jobs:
   web:
     name: Web (wasm)
     needs: version
-    if: needs.version.outputs.build == 'true'
+    if: false  # off in this fork: see the note above the linux job
     runs-on: ubuntu-24.04
     env:
       SOLIDCRAFT_VERSION: ${{ needs.version.outputs.version }}
@@ -693,7 +701,7 @@ jobs:
     # (docs/python-api.md, "Packaging"). The archives are the package jobs' own; nothing is rebuilt.
     # pypi.yml uploads the wheel when the release is published.
     needs: [version, linux, freebsd, macos, windows]
-    if: needs.version.outputs.build == 'true'
+    if: false  # off in this fork: see the note above the linux job
     runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -757,25 +765,16 @@ jobs:
 
   release:
     name: GitHub Release or dry-run artifacts
-    needs: [version, linux, flatpak, arch, snap, freebsd, macos, windows, web, python]
+    needs: [version, macos, windows]
     # Not for the release gate (packages_only): it builds and checks the packages, nothing more.
-    # Every package job must pass except the Flatpak: a failed Flatpak build (a Flathub outage, an
-    # aarch64 failure) leaves its bundle out with a warning instead of holding the release back.
-    # While the release is a draft, "Re-run failed jobs" on this run rebuilds the Flatpak and runs
-    # this job again, which stages the draft with it; see docs/releasing.md.
+    # Every package job must pass; in this fork those are the macOS and Windows ones (see the note
+    # above the linux job).
     if: >-
       !cancelled() && needs.version.result == 'success' && needs.version.outputs.build == 'true' &&
-      !inputs.packages_only && needs.linux.result == 'success' &&
-      (needs.flatpak.result == 'success' || needs.flatpak.result == 'failure') &&
-      needs.arch.result == 'success' && needs.snap.result == 'success' &&
-      needs.freebsd.result == 'success' && needs.macos.result == 'success' &&
-      needs.windows.result == 'success' && needs.web.result == 'success' &&
-      needs.python.result == 'success'
+      !inputs.packages_only && needs.macos.result == 'success' && needs.windows.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      # The Snap Store step reads this run's earlier attempts.
-      actions: read
     env:
       VERSION: ${{ needs.version.outputs.version }}
       PRERELEASE: ${{ needs.version.outputs.prerelease }}
@@ -788,27 +787,6 @@ jobs:
           pattern: release-*
           path: artifacts
           merge-multiple: true
-      - name: Flatpak bundles (a missing one does not block the release)
-        env:
-          FLATPAK_RESULT: ${{ needs.flatpak.result }}
-        working-directory: artifacts
-        run: |
-          missing=()
-          for arch in x86_64 aarch64; do
-            test -s "forgia-$VERSION-linux-$arch.flatpak" || missing+=("$arch")
-          done
-          if [ "${#missing[@]}" = 0 ]; then exit 0; fi
-          echo "::warning title=Flatpak left out::No ${missing[*]} Flatpak bundle (the Flatpak job: $FLATPAK_RESULT). Everything else is staged. To add it while the release is a draft: Re-run failed jobs on this run (gh run rerun $GITHUB_RUN_ID --failed). See docs/releasing.md."
-          {
-            echo "### Flatpak left out: ${missing[*]}"
-            echo
-            echo "The Flatpak job ended in \`$FLATPAK_RESULT\`; the other packages are staged without it."
-            echo "While the release is still a draft, re-run the failed jobs of this run to add it:"
-            echo
-            echo "    gh run rerun $GITHUB_RUN_ID --repo $GH_REPO --failed"
-            echo
-            echo "Once published, the Flatpak repository keeps its previous build for that architecture until a release carries one."
-          } >>"$GITHUB_STEP_SUMMARY"
       - name: Version-less copies for permanent download links
         # The README links to releases/latest/download/<name>, which must not change between
         # releases: forgia-<version>-windows-x64.msi is also uploaded as
@@ -818,12 +796,11 @@ jobs:
           shopt -s nullglob
           for f in "forgia-$VERSION-"*; do
             case "$f" in
-              *.msi | *-portable.zip | *.dmg | *.AppImage | *.deb | *.rpm | *.flatpak | *.snap | *.pkg.tar.zst)
+              *.msi | *-portable.zip | *.dmg)
                 cp -- "$f" "forgia-${f#"forgia-$VERSION-"}" ;;
             esac
           done
-          for f in forgia-windows-x64.msi forgia-macos-aarch64.dmg forgia-macos-x86_64.dmg forgia-macos-universal.dmg \
-            forgia-linux-x86_64.AppImage forgia-linux-x86_64.deb forgia-linux-x86_64.rpm; do
+          for f in forgia-windows-x64.msi forgia-macos-aarch64.dmg forgia-macos-x86_64.dmg forgia-macos-universal.dmg; do
             test -s "$f" || { echo "::error::missing version-less copy $f"; exit 1; }
           done
           ls -l forgia-[!0-9]*
@@ -917,49 +894,8 @@ jobs:
             echo
             sed 's/^/    /' SHA256SUMS.txt
           } >>"$GITHUB_STEP_SUMMARY"
-      # Snap Store: nightlies go to the edge channel and release drafts to candidate, only after
-      # every package built and the GitHub release was staged. Publishing the GitHub release
-      # promotes candidate to stable (snap-store.yml). Dry runs never upload. Skipped until the
-      # owner adds the SNAPCRAFT_STORE_CREDENTIALS secret (docs/releasing.md).
-      - id: snapstore
-        name: Check for Snap Store credentials
-        env:
-          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
-        run: |
-          if [ -n "$SNAPCRAFT_STORE_CREDENTIALS" ]; then
-            echo "configured=true" >>"$GITHUB_OUTPUT"
-          else
-            echo "No SNAPCRAFT_STORE_CREDENTIALS secret: skipping the Snap Store upload."
-          fi
-      - name: Upload the snaps to the Snap Store
-        if: >-
-          steps.snapstore.outputs.configured == 'true' && (github.event_name == 'schedule' ||
-          (github.ref == 'refs/heads/release' && (github.event_name == 'push' || inputs.draft)))
-        env:
-          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
-        working-directory: artifacts
-        run: |
-          # A re-run (such as one that adds a failed Flatpak to the draft) reuses the first
-          # attempt's snaps: when an earlier attempt of this run uploaded them, they are not sent again.
-          for ((earlier = 1; earlier < GITHUB_RUN_ATTEMPT; earlier++)); do
-            uploaded="$(gh api --paginate "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/attempts/$earlier/jobs" \
-              --jq '.jobs[] | select(.name == "GitHub Release or dry-run artifacts") | .steps[] | select(.name == "Upload the snaps to the Snap Store" and .conclusion == "success") | .name')"
-            if [ -n "$uploaded" ]; then
-              echo "Attempt $earlier of this run already uploaded these snaps to the Snap Store." >>"$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          done
-          for attempt in 1 2 3 4 5; do
-            sudo snap install snapcraft --classic && break
-            if [ "$attempt" = 5 ]; then exit 1; fi
-            sleep $((attempt * 15))
-          done
-          channel=candidate
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then channel=edge; fi
-          for arch in x86_64 aarch64; do
-            snapcraft upload --release="$channel" "forgia-$VERSION-linux-$arch.snap"
-          done
-          echo "Uploaded the snaps to the Snap Store's $channel channel." >>"$GITHUB_STEP_SUMMARY"
+      # The Snap Store upload that used to follow is gone with the snap job (see the note above the
+      # linux job): dry runs and releases ship no snaps in this fork.
       - name: Keep the files (dry run)
         if: github.event_name == 'workflow_dispatch' && !inputs.draft
         run: cp notes.md artifacts/release-notes.md
