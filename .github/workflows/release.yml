@@ -15,7 +15,7 @@
 #   Linux x86_64, aarch64   AppImage (+ .zsync), .deb, .rpm, .flatpak, .snap, .tar.gz packaging/linux
 #   Arch Linux x86_64, aarch64  .pkg.tar.zst, repackaged from the .tar.gz         the arch job
 #   FreeBSD x86_64          .tar.gz (built in a FreeBSD VM)                        packaging/freebsd
-#   macOS aarch64, x86_64   .dmg, and the CLI as a .zip; a universal .dmg as well  packaging/macos
+#   macOS aarch64, x86_64   .dmg, and the CLI as a .zip                            packaging/macos
 #   Windows x64, arm64        .msi and a portable .zip                           packaging/windows
 #   (Windows x86, the 32-bit build, is off in this fork: see the note above the linux job.)
 #   Web                     a .zip of the static site                              packaging/web
@@ -412,8 +412,7 @@ jobs:
           if-no-files-found: error
 
   # Each architecture builds on its own runner; `macos` below signs and packages it on its own,
-  # one disk image and one CLI zip for Apple silicon and one for Intel, and joins the two into the
-  # universal disk image as well.
+  # one disk image and one CLI zip for Apple silicon and one for Intel.
   macos-build:
     name: macOS build ${{ matrix.arch }}
     needs: version
@@ -459,9 +458,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # shortcut: universal only so 0.56-and-older apps, which update from
-        # forgia-macos-universal.dmg, still update in one click; drop it a release or two on.
-        arch: [aarch64, x86_64, universal]
+        # No `universal` entry: upstream kept one disk image holding both architectures so apps from
+        # 0.56 and older, which update from forgia-macos-universal.dmg, would keep updating in one
+        # click. This fork starts at 1.0.0 and has no such installation, so the two per-architecture
+        # images are all it ships (packaging/macos/package.sh still accepts --arch universal).
+        arch: [aarch64, x86_64]
     env:
       SOLIDCRAFT_VERSION: ${{ needs.version.outputs.version }}
       SOLIDCRAFT_BUILD_DATE: ${{ needs.version.outputs.date }}
@@ -503,8 +504,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-macos-${{ matrix.arch }}
-          # The universal job ships its disk image only: the CLI zips are per architecture.
-          path: ${{ matrix.arch == 'universal' && 'dist/release/*.dmg' || 'dist/release/*' }}
+          path: dist/release/*
           if-no-files-found: error
 
   windows:
@@ -770,11 +770,13 @@ jobs:
     name: GitHub Release or dry-run artifacts
     needs: [version, macos, windows]
     # Not for the release gate (packages_only): it builds and checks the packages, nothing more.
-    # Every package job must pass; in this fork those are the macOS and Windows ones (see the note
-    # above the linux job).
+    # Only `version` has to pass. A package job that was cancelled or failed (a runner out of time,
+    # an architecture dropped by hand) leaves its artifact out, and the steps below warn about the
+    # files that are missing and release what did build: a partial run must not throw away good
+    # files, and a `needs.<job>.result == 'success'` check would skip this job and lose them all.
     if: >-
       !cancelled() && needs.version.result == 'success' && needs.version.outputs.build == 'true' &&
-      !inputs.packages_only && needs.macos.result == 'success' && needs.windows.result == 'success'
+      !inputs.packages_only
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -786,10 +788,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        # A cancelled package job uploads nothing, and an artifact that isn't there must not stop
+        # the release: the next step lists what arrived and fails only if nothing did.
+        continue-on-error: true
         with:
           pattern: release-*
           path: artifacts
           merge-multiple: true
+      - name: List the artifacts that arrived
+        run: |
+          mkdir -p artifacts
+          ls -l artifacts
+          # Every package job's upload missing means there is nothing to release.
+          if [ -z "$(find artifacts -type f -print -quit)" ]; then
+            echo "::error::no release artifact arrived: every package job's upload is missing"
+            exit 1
+          fi
       - name: Version-less copies for permanent download links
         # The README links to releases/latest/download/<name>, which must not change between
         # releases: forgia-<version>-windows-x64.msi is also uploaded as
@@ -797,16 +811,22 @@ jobs:
         working-directory: artifacts
         run: |
           shopt -s nullglob
+          copies=()
           for f in "forgia-$VERSION-"*; do
             case "$f" in
               *.msi | *-portable.zip | *.dmg)
-                cp -- "$f" "forgia-${f#"forgia-$VERSION-"}" ;;
+                cp -- "$f" "forgia-${f#"forgia-$VERSION-"}"
+                copies+=("forgia-${f#"forgia-$VERSION-"}") ;;
             esac
           done
-          for f in forgia-windows-x64.msi forgia-macos-aarch64.dmg forgia-macos-x86_64.dmg forgia-macos-universal.dmg; do
-            test -s "$f" || { echo "::error::missing version-less copy $f"; exit 1; }
+          # One installer missing (a cancelled package job) is a warning, not a failure: the link
+          # for that architecture stays on the previous release until it builds again. The step
+          # above already failed the run if no artifact at all arrived.
+          for f in forgia-windows-x64.msi forgia-macos-aarch64.dmg forgia-macos-x86_64.dmg; do
+            if [ -s "$f" ]; then continue; fi
+            echo "::warning::missing version-less copy $f: its package job delivered no artifact, so releases/latest/download/$f still serves the previous release"
           done
-          ls -l forgia-[!0-9]*
+          if [ "${#copies[@]}" -gt 0 ]; then ls -l "${copies[@]}"; fi
       - name: Checksums and notes
         run: |
           (cd artifacts && sha256sum -- * | tee SHA256SUMS.txt)
