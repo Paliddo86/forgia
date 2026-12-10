@@ -16,7 +16,8 @@
 #   Arch Linux x86_64, aarch64  .pkg.tar.zst, repackaged from the .tar.gz         the arch job
 #   FreeBSD x86_64          .tar.gz (built in a FreeBSD VM)                        packaging/freebsd
 #   macOS aarch64, x86_64   .dmg, and the CLI as a .zip; a universal .dmg as well  packaging/macos
-#   Windows x64, x86, arm64 .msi and a portable .zip                               packaging/windows
+#   Windows x64, arm64        .msi and a portable .zip                           packaging/windows
+#   (Windows x86, the 32-bit build, is off in this fork: see the note above the linux job.)
 #   Web                     a .zip of the static site                              packaging/web
 #   Python                  the client's wheel (python/, no binary) and each platform's released
 #                           forgia-cli alone, which the client downloads           packaging/python
@@ -524,7 +525,9 @@ jobs:
       matrix:
         include:
           - { arch: x64, target: x86_64-pc-windows-msvc }
-          - { arch: x86, target: i686-pc-windows-msvc }
+          # Windows x86 (i686) is off in this fork: the 32-bit build fails in this workflow, and
+          # the fork ships 64-bit only. Uncomment to bring it back.
+          # - { arch: x86, target: i686-pc-windows-msvc }
           # Windows on ARM: cross-compiled on the x64 runner.
           - { arch: arm64, target: aarch64-pc-windows-msvc }
     env:
