@@ -206,7 +206,7 @@ Disabled: SolidCraft offers no EasyPrint and sends no model to Printables, wheth
 
 The change applies the next time SolidCraft starts.</string>
       <string id="AllowProblemReports">Allow problem reports</string>
-      <string id="AllowProblemReports_Explain">Report a problem sends a report to SolidCraft's ticket server (tickets.solidcraft.io), or opens a draft issue on GitHub, with the details the person chooses: a description, a screenshot, system information and, when they tick them, the design and a crash report.
+      <string id="AllowProblemReports_Explain">Report a problem opens a draft issue on GitHub, with the details the person chooses: a description, a screenshot, system information and, when they tick them, the design and a crash report.
 
 Enabled or Not configured: people can send reports.
 

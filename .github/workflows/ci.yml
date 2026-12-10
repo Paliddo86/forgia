@@ -66,10 +66,8 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           key: test
-      # The crates around the viewport and the UI text: no GPU, no window, seconds to run. The
+      # The crates around the viewport and the UI text: no GPU, no window, seconds to run. The UI
+      # toolkit's whole test suite builds the app and overruns a two-core runner's hour, so it, the
       # engine, the kernel and the app's own tests come with the release build, not with a push.
       - name: Test the renderer and the shared value crates
         run: cargo test -j2 -p solidcraft-viewport -p solidcraft-look -p solidcraft-theme -p solidcraft-ui-text
-      # The UI toolkit's unit tests only: its whole test suite builds the app.
-      - name: Test the UI toolkit
-        run: cargo test -j2 -p solidcraft-ui-egui --lib
